@@ -29,6 +29,8 @@ import { hasSupabaseSession, supabase } from "./lib/supabase";
 import { setSyncEnabled, refreshOnResume, useNoteStore, useTaskStore, useProjectStore } from "@simpletracker/core";
 import { checkAndNotify } from "./lib/notifications";
 import { useIsPwa } from "./lib/useIsPwa";
+import { useDesktopLayout } from './lib/useDesktopLayout';
+import DesktopWorkspace from './components/desktop/DesktopWorkspace';
 
 const Alert = React.forwardRef<HTMLDivElement, AlertProps>(function Alert(
   props,
@@ -55,6 +57,7 @@ export default function App() {
   const [authChecked, setAuthChecked] = React.useState(() => hasSupabaseSession());
   const [isAuthenticated, setIsAuthenticated] = React.useState(() => hasSupabaseSession());
   const isLargeScreen = useMediaQuery(actTheme.breakpoints.up('md'));
+  const desktop = useDesktopLayout();
   const isPwa = useIsPwa();
 
   // Listen for auth state changes to handle login/logout properly
@@ -169,9 +172,7 @@ export default function App() {
 
   if (location.pathname === '/') { return <Navigate to="/notes" /> }
 
-  // On large screens, detail pages render as a side pane next to the list, so
-  // the app chrome (toolbar + bottom nav) should stay visible. On small screens
-  // detail pages are full-screen, so we hide the chrome as before.
+  // Keep navigation visible on wide layouts and give detail pages the full screen on phones.
   const isDetailRoute = /^\/(notes|tasks|projects)\/.+/.test(location.pathname);
   const isDetailPage = isDetailRoute && !isLargeScreen;
   // Hide the top app bar when running as an installed PWA (the OS provides its
@@ -188,7 +189,7 @@ export default function App() {
     <>
       <ThemeProvider theme={actTheme}>
         <CssBaseline />
-        <Box sx={{
+        {desktop ? <DesktopWorkspace><Outlet /></DesktopWorkspace> : <Box sx={{
           display: 'flex',
           minHeight: window.innerHeight,
           bgcolor: 'background.default',
@@ -199,8 +200,8 @@ export default function App() {
             {!hideToolbar && <Toolbar />}<Outlet />
           </Box>
           {!isDetailPage && <FloatingTabBar />}
-        </Box>
-        <Snackbar open={snackOpen} autoHideDuration={snackAction ? 5000 : 2000} onClose={snackClose} sx={{ mb: 11 }}>
+        </Box>}
+        <Snackbar open={snackOpen} autoHideDuration={snackAction ? 5000 : 2000} onClose={snackClose} sx={{ mb: desktop ? 0 : 11 }}>
           {/*@ts-ignore*/}
           <Alert onClose={snackClose} severity={snackSev} sx={{ width: '100%' }} action={snackAction && (
             <Button color="inherit" size="small" onClick={() => { snackAction(); snackClose(); }}>

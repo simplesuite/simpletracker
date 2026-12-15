@@ -1,3 +1,6 @@
+import LinearProgress from '@mui/material/LinearProgress';
+import { cardGridSx, collectionSx, CreateButton, desktopCardSx, DesktopEmptyState, DesktopCollectionBar } from './desktop/CollectionControls';
+import { desktopQuery, useDesktopLayout } from '../lib/useDesktopLayout';
 import React from "react";
 import Typography from "@mui/material/Typography";
 import Box from "@mui/material/Box";
@@ -9,7 +12,7 @@ import Tooltip from "@mui/material/Tooltip";
 import Alert from "@mui/material/Alert";
 import Avatar from "@mui/material/Avatar";
 import FolderOutlinedIcon from "@mui/icons-material/FolderOutlined";
-import { useNavigate, useParams } from "react-router-dom";
+import { Link as RouterLink, useNavigate, useParams } from "react-router-dom";
 import { useProjectStore } from '@simpletracker/core';
 import { useNoteStore } from '@simpletracker/core';
 import { useTaskStore } from '@simpletracker/core';
@@ -20,6 +23,7 @@ import Fade from "@mui/material/Fade";
 import Paper from "@mui/material/Paper";
 
 export default function ProjectsPage() {
+  const desktop = useDesktopLayout();
   const projects = useProjectStore((s) => s.projects);
   const loading = useProjectStore((s) => s.loading);
   const error = useProjectStore((s) => s.error);
@@ -139,7 +143,11 @@ export default function ProjectsPage() {
   };
 
   return (
-    <Box sx={{ maxWidth: 600, mx: "auto" }}>
+    <Box sx={collectionSx}>
+      <DesktopCollectionBar
+        summary={pageReady ? `${projects.length} ${projects.length === 1 ? "project" : "projects"}` : undefined}
+        action={<CreateButton label="New project" onClick={handleCreateProject} disabled={atProjectLimit} />}
+      />
       {!pageReady && (
         <Box display="flex" justifyContent="center" sx={{ mt: 4 }}>
           <CircularProgress />
@@ -152,16 +160,18 @@ export default function ProjectsPage() {
         </Typography>
       )}
 
-      {pageReady && sortedProjects.length === 0 && (
+      {pageReady && sortedProjects.length === 0 && (desktop ? (
+        <DesktopEmptyState icon={<FolderOutlinedIcon />} title="No projects yet" description="Create a project to group related notes and tasks." />
+      ) : (
         <Typography variant="body1" color="text.secondary" sx={{ mt: 2 }}>
           No projects yet. Create one to get started.
         </Typography>
-      )}
+      ))}
 
       {pageReady && sortedProjects.length > 0 && (
         <Fade in timeout={300}>
           <Box sx={{ pt: 0.5 }}>
-            <Box sx={{ px: 0.5, pb: 1.5 }}>
+            <Box sx={{ px: 0.5, pb: 1.5, [desktopQuery]: { display: "none" } }}>
               <Typography variant="subtitle1" sx={{ fontWeight: 700 }}>
                 Your projects
               </Typography>
@@ -170,7 +180,9 @@ export default function ProjectsPage() {
               </Typography>
             </Box>
 
-            <Stack spacing={1.25}>
+            <Stack spacing={desktop ? 0 : 1.25} sx={desktop ? {
+              ...cardGridSx, gridTemplateColumns: selectedProjectID ? 'minmax(0, 1fr)' : cardGridSx.gridTemplateColumns,
+            } : undefined}>
               {sortedProjects.map((project) => {
                 const allNotes = [...notes, ...sharedNotes];
                 const noteCount = allNotes.filter(
@@ -205,8 +217,11 @@ export default function ProjectsPage() {
                 return (
                   <Paper
                     key={project.recordID}
+                    component={desktop ? RouterLink : 'div'}
+                    {...(desktop ? { to: `/projects/${project.recordID}` } : {})}
                     aria-current={selected ? "true" : undefined}
                     sx={{
+                      [desktopQuery]: { ...desktopCardSx[desktopQuery], display: 'flex', flexDirection: 'column' },
                       position: "relative",
                       borderRadius: "20px",
                       border: "1px solid",
@@ -232,23 +247,26 @@ export default function ProjectsPage() {
                         bottom: 0,
                         width: 4,
                         bgcolor: "primary.main",
-                        borderTopLeftRadius: "20px",
-                        borderBottomLeftRadius: "20px",
+                        borderTopLeftRadius: desktop ? "12px" : "20px",
+                        borderBottomLeftRadius: desktop ? "12px" : "20px",
                         transform: selected ? "scaleX(1)" : "scaleX(0)",
                         transformOrigin: "left center",
                         opacity: selected ? 1 : 0,
                         transition: "transform 0.2s ease, opacity 0.2s ease",
                       },
                     }}
-                    onClick={() => navigate(`/projects/${project.recordID}`)}
+                    onClick={desktop ? undefined : () => navigate(`/projects/${project.recordID}`)}
                   >
-                    <Box sx={{ display: "flex", alignItems: "center", px: 2, py: 1.5, gap: 1.5 }}>
+                    <Box sx={{
+                      display: "flex", alignItems: desktop ? "flex-start" : "center", px: 2,
+                      py: desktop ? 2 : 1.5, gap: 1.5, minHeight: desktop ? 100 : undefined,
+                    }}>
                       <Box
                         sx={{
                           flexShrink: 0,
-                          width: 44,
-                          height: 44,
-                          borderRadius: "15px",
+                          width: desktop ? 36 : 44,
+                          height: desktop ? 36 : 44,
+                          borderRadius: desktop ? "10px" : "15px",
                           display: "flex",
                           alignItems: "center",
                           justifyContent: "center",
@@ -285,15 +303,20 @@ export default function ProjectsPage() {
                             </Tooltip>
                           )}
                         </Box>
-                        <Typography variant="body2" color="text.secondary" noWrap>
+                        <Typography variant="body2" color="text.secondary" noWrap={!desktop} sx={desktop ? {
+                          mt: 0.5, display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical',
+                          overflow: 'hidden', overflowWrap: 'anywhere',
+                        } : undefined}>
                           {project.description?.trim() || "No description yet"}
                         </Typography>
-                        <Typography variant="caption" color="text.secondary">
-                          {noteCount} {noteCount === 1 ? "note" : "notes"} · {completedTaskCount}/{taskCount} tasks complete
-                        </Typography>
+                        {!desktop && (
+                          <Typography variant="caption" color="text.secondary">
+                            {noteCount} {noteCount === 1 ? "note" : "notes"} · {completedTaskCount}/{taskCount} tasks complete
+                          </Typography>
+                        )}
                       </Box>
 
-                      {overdueTaskCount > 0 && (
+                      {!desktop && overdueTaskCount > 0 && (
                         <Typography
                           variant="caption"
                           color="error"
@@ -303,6 +326,30 @@ export default function ProjectsPage() {
                         </Typography>
                       )}
                     </Box>
+                    {desktop && (
+                      <Box sx={{
+                        mt: 'auto', px: 2, py: 1.5, bgcolor: 'background.default', borderTop: 1, borderColor: 'divider',
+                      }}>
+                        <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 1, flexWrap: 'wrap' }}>
+                          <Typography variant="caption" color="text.secondary" fontWeight={600}>
+                            {taskCount > 0 ? `${completedTaskCount} of ${taskCount} tasks complete` : 'No tasks'}
+                          </Typography>
+                          <Typography variant="caption" color="text.secondary">
+                            {noteCount} {noteCount === 1 ? 'note' : 'notes'}
+                          </Typography>
+                        </Box>
+                        {taskCount > 0 && (
+                          <LinearProgress variant="determinate" value={completedTaskCount / taskCount * 100}
+                            color={completedTaskCount === taskCount ? 'success' : 'primary'}
+                            aria-label="Task completion" sx={{ mt: 1, height: 5, borderRadius: 1 }} />
+                        )}
+                        {overdueTaskCount > 0 && (
+                          <Typography variant="caption" color="error" fontWeight={700} sx={{ display: 'block', mt: 0.75 }}>
+                            {overdueTaskCount} overdue
+                          </Typography>
+                        )}
+                      </Box>
+                    )}
                   </Paper>
                 );
               })}
@@ -326,6 +373,7 @@ export default function ProjectsPage() {
         sx={{
           position: "fixed",
           bottom: 88,
+          [desktopQuery]: { display: "none" },
           right: 24,
         }}
       >

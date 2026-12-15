@@ -2,23 +2,28 @@ import * as React from 'react';
 import Toolbar from '@mui/material/Toolbar';
 import Typography from '@mui/material/Typography';
 import AppBar from '@mui/material/AppBar';
+import Box from '@mui/material/Box';
+import Link from '@mui/material/Link';
+import Tooltip from '@mui/material/Tooltip';
+import { alpha } from '@mui/material/styles';
+import { Link as RouterLink } from 'react-router-dom';
 import logo from '../../logo.png'
 import { useGlobalStore } from "../../store/globalStore";
 import IconButton from "@mui/material/IconButton";
 import RefreshIcon from '@mui/icons-material/Refresh';
 import Chip from '@mui/material/Chip';
-import Badge from '@mui/material/Badge';
 import CloudOffIcon from '@mui/icons-material/CloudOff';
 import SyncIcon from '@mui/icons-material/Sync';
 import { useOfflineStore, refreshAllData } from '@simpletracker/core';
 import { keyframes } from '@mui/system';
+import { desktopToolbarHeight } from '../../lib/useDesktopLayout';
 
 const spin = keyframes`
   from { transform: rotate(0deg); }
   to { transform: rotate(360deg); }
 `;
 
-export default function AppToolbar() {
+export default function AppToolbar({ desktop = false }: { desktop?: boolean }) {
     const currentTheme = useGlobalStore(s => s.themeAtom);
     const isOnline = useOfflineStore(s => s.isOnline);
     const pendingCount = useOfflineStore(s => s.pendingCount);
@@ -93,6 +98,46 @@ export default function AppToolbar() {
         return null;
     };
 
+    const refreshButton = (
+        <IconButton
+            size='small'
+            onClick={handleRefresh}
+            disabled={refreshing}
+            aria-label="Refresh data"
+        >
+            <RefreshIcon sx={refreshing ? { animation: `${spin} 1s linear infinite` } : undefined} />
+        </IconButton>
+    );
+
+    if (desktop) {
+        return (
+            <AppBar position="sticky" color="inherit" elevation={0} sx={theme => ({
+                pt: 'env(safe-area-inset-top, 0px)', backdropFilter: 'blur(12px)',
+                bgcolor: alpha(theme.palette.background.paper, 0.88), borderBottom: 1, borderColor: 'divider',
+            })}>
+                <Toolbar disableGutters variant="dense" sx={{
+                    minHeight: desktopToolbarHeight, width: '100%', maxWidth: 1920, mx: 'auto', px: 3,
+                    justifyContent: 'space-between', gap: 1,
+                }}>
+                    <Link component={RouterLink} to="/notes" color="inherit" underline="none" aria-label="simpleTracker"
+                        sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.75, whiteSpace: 'nowrap' }}>
+                        <Box component="img" src={logo} alt="" sx={{ width: 30, height: 30, objectFit: 'contain' }} />
+                        <Typography component="span" variant="h6" sx={{ fontWeight: 300 }}>
+                            simple<Typography component="span" variant="inherit" fontWeight={700}
+                                sx={{ color: theme => theme.palette.primary[theme.palette.mode === 'dark' ? 'light' : 'dark'] }}>
+                                Tracker
+                            </Typography>
+                        </Typography>
+                    </Link>
+                    <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, '& .MuiChip-root': { mr: 0 } }}>
+                        {renderConnectivityIndicator()}
+                        <Tooltip title="Refresh data"><span>{refreshButton}</span></Tooltip>
+                    </Box>
+                </Toolbar>
+            </AppBar>
+        );
+    }
+
     return (
         <>
             <AppBar position="fixed" elevation={0}
@@ -117,14 +162,7 @@ export default function AppToolbar() {
                         Tracker
                     </Typography>
                     {renderConnectivityIndicator()}
-                    <IconButton
-                        size='small'
-                        onClick={handleRefresh}
-                        disabled={refreshing}
-                        aria-label="Refresh data"
-                    >
-                        <RefreshIcon sx={refreshing ? { animation: `${spin} 1s linear infinite` } : undefined} />
-                    </IconButton>
+                    {refreshButton}
                 </Toolbar>
             </AppBar>
         </>

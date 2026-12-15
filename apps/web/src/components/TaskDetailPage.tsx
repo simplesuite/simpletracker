@@ -1,3 +1,6 @@
+import { useDesktopLayout } from '../lib/useDesktopLayout';
+import { DetailBackButton } from './desktop/DetailControls';
+import SharingDetails from './desktop/SharingDetails';
 import React, { useEffect, useState, useCallback, useRef } from "react";
 import { useParams, useNavigate } from "react-router-dom";
 import Box from "@mui/material/Box";
@@ -50,17 +53,19 @@ import { supabase } from "../lib/supabase";
 import type { Task, Subtask, ProjectShared, NoteShared } from '@simpletracker/core';
 
 interface TaskDetailPageProps {
-  /** When provided, use this id instead of the route param (embedded/split-view mode). */
+  /** When provided, use this id instead of the route param (when hosted by another view). */
   id?: string;
-  /** When provided, called instead of router back navigation (embedded/split-view mode). */
+  /** When provided, called instead of router back navigation (when hosted by another view). */
   onBack?: () => void;
+  backLabel?: string;
 }
 
-export default function TaskDetailPage({ id: idProp, onBack }: TaskDetailPageProps = {}) {
+export default function TaskDetailPage({ id: idProp, onBack, backLabel = 'Back' }: TaskDetailPageProps = {}) {
+  const desktop = useDesktopLayout();
   const params = useParams<{ id: string }>();
   const id = idProp ?? params.id;
   const navigate = useNavigate();
-  // Close the detail view: use the provided callback (split-view) or router back (full page).
+  // Close the detail view: use the provided callback or router back (full page).
   const closeDetail = useCallback(() => {
     if (onBack) {
       onBack();
@@ -538,7 +543,7 @@ export default function TaskDetailPage({ id: idProp, onBack }: TaskDetailPagePro
       <Box sx={{ p: 2 }}>
         <IconButton
           onClick={closeDetail}
-          aria-label="Back"
+          aria-label={backLabel}
           sx={{ mb: 1 }}
         >
           <ArrowBackIcon />
@@ -554,7 +559,7 @@ export default function TaskDetailPage({ id: idProp, onBack }: TaskDetailPagePro
       <Box sx={{ p: 2 }}>
         <IconButton
           onClick={closeDetail}
-          aria-label="Back"
+          aria-label={backLabel}
           sx={{ mb: 1 }}
         >
           <ArrowBackIcon />
@@ -607,35 +612,368 @@ export default function TaskDetailPage({ id: idProp, onBack }: TaskDetailPagePro
   // Only color the Due Time field once an actual time has been entered.
   const dueTimeStatusSx = dueTime ? dueDateStatusSx : undefined;
 
-  // Embedded (split-view) mode fills the pane; full-page mode keeps the centered column.
+  // Hosted details fill the available width.
   const embedded = idProp != null;
+
+  const projectField = (
+    <Autocomplete
+      size="small"
+      options={projects}
+      getOptionLabel={(option) => option.name}
+      value={projects.find((p) => p.recordID === projectID) || null}
+      onChange={(_, newValue) => handleProjectChange(newValue?.recordID || "")}
+      disabled={isShared && !isOnline}
+      sx={{ flex: 1, minWidth: 0 }}
+      renderInput={(params) => (
+        <TextField {...params} label={desktop ? "Project" : undefined} placeholder={desktop ? "No project" : "Project"} variant="outlined" />
+      )}
+    />
+  );
+  const taskFields = (
+    <>
+      {/* Title input */}
+      <TextField
+        fullWidth
+        multiline
+        variant="standard"
+        placeholder="Untitled"
+        value={title}
+        onChange={(e) => {
+          const val = e.target.value;
+          if (val.length <= 255) {
+            setTitle(val);
+            const validation = validateTaskTitle(val);
+            setTitleError(validation.valid ? null : validation.error || null);
+          }
+        }}
+        autoFocus={task.title.trim().length === 0}
+        error={!!titleError}
+        helperText={titleError || undefined}
+        inputProps={desktop ? { 'aria-label': 'Task title' } : undefined}
+        sx={{
+          mt: desktop ? 0 : 2,
+          mb: desktop ? 2.5 : 1,
+          ...(desktop ? {
+            "& .MuiInputBase-root": {
+              fontSize: "clamp(1.65rem, 2.8vw, 2.25rem)", lineHeight: 1.25, fontWeight: 700, letterSpacing: "-0.035em",
+            },
+            "& textarea": { overflowWrap: "anywhere" },
+          } : {
+            "& .MuiInput-input": { fontSize: "1.5rem", fontWeight: 500 },
+          }),
+        }}
+        disabled={isShared && !isOnline}
+      />
+
+      {/* Body textarea */}
+      <TextField
+        fullWidth
+        placeholder="Add a description..."
+        label={desktop ? "Description" : undefined}
+        value={body}
+        onChange={(e) => setBody(e.target.value)}
+        multiline
+        minRows={3}
+        maxRows={10}
+        sx={{
+          mb: 2,
+          mt: 1,
+          "& .MuiInput-underline:before": { display: "none" },
+          "& .MuiInput-underline:after": { display: "none" },
+        }}
+        variant={desktop ? "outlined" : "standard"}
+        disabled={isShared && !isOnline}
+      />
+    </>
+  );
+  const scheduleFields = (
+    <>
+      {/* Due date and time */}
+      <Grid container spacing={2} sx={{
+        mb: 2,
+        '@container (max-width: 500px)': { '& > .MuiGrid-root': { width: '100%' } },
+      }}>
+        <Grid size={{ xs: 12, sm: 6 }}>
+          <Box sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
+            <IconButton
+              size="small"
+              onClick={() => handleDueDateChange(dueDate ? dueDate.subtract(1, "day") : dayjs().subtract(1, "day"))}
+              disabled={isShared && !isOnline}
+              aria-label="Decrease due date by one day"
+            >
+              <KeyboardArrowDownIcon />
+            </IconButton>
+            <DatePicker
+              label="Due Date"
+              value={dueDate}
+              onChange={handleDueDateChange}
+              closeOnSelect
+              slotProps={{
+                textField: { fullWidth: true, size: "small", sx: dueDateStatusSx },
+                field: { clearable: true },
+                actionBar: { actions: ['today', 'clear'] },
+              }}
+              disabled={isShared && !isOnline}
+            />
+            <IconButton
+              size="small"
+              onClick={() => handleDueDateChange(dueDate ? dueDate.add(1, "day") : dayjs().add(1, "day"))}
+              disabled={isShared && !isOnline}
+              aria-label="Increase due date by one day"
+            >
+              <KeyboardArrowUpIcon />
+            </IconButton>
+          </Box>
+        </Grid>
+        {dueDate && (
+          <Grid size={{ xs: 12, sm: 6 }}>
+            <Box sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
+              <IconButton
+                size="small"
+                onClick={() => handleDueTimeChange(dueTime ? dueTime.subtract(1, "hour") : dayjs().startOf("hour").subtract(1, "hour"))}
+                disabled={(isShared && !isOnline) || !dueDate}
+                aria-label="Decrease due time by one hour"
+              >
+                <KeyboardArrowDownIcon />
+              </IconButton>
+              <TimePicker
+                label="Due Time"
+                value={dueTime}
+                onChange={handleDueTimeChange}
+                slotProps={{
+                  textField: { fullWidth: true, size: "small", sx: dueTimeStatusSx },
+                  field: { clearable: true },
+                }}
+                disabled={(isShared && !isOnline) || !dueDate}
+              />
+              <IconButton
+                size="small"
+                onClick={() => handleDueTimeChange(dueTime ? dueTime.add(1, "hour") : dayjs().startOf("hour").add(1, "hour"))}
+                disabled={(isShared && !isOnline) || !dueDate}
+                aria-label="Increase due time by one hour"
+              >
+                <KeyboardArrowUpIcon />
+              </IconButton>
+            </Box>
+          </Grid>
+        )}
+      </Grid>
+
+      {/* Recurrence settings */}
+      {dueDate && (
+        <Paper variant="outlined" sx={desktop ? {
+          p: 0, mt: 2, pt: 2, bgcolor: "transparent", border: 0, borderTop: 1, borderColor: "divider", borderRadius: 0,
+          '& .MuiToggleButtonGroup-root .MuiToggleButton-root': { minWidth: 0, px: 0.75 },
+        } : { p: 2, mt: 2, mb: 2, borderRadius: 2 }}>
+          <ToggleButton
+            value="recurring"
+            selected={isRecurring}
+            onChange={() => handleRecurrenceToggle(!isRecurring)}
+            disabled={isShared && !isOnline}
+            size="small"
+            sx={{ textTransform: "none", gap: 0.5 }}
+          >
+            <Checkbox checked={isRecurring} size="small" sx={{ p: 0 }} tabIndex={-1} />
+            Recurring
+          </ToggleButton>
+
+          {isRecurring && (
+            <Grid container spacing={2} alignItems="center" sx={{
+              mt: 1,
+              '@container (max-width: 500px)': { '& > .MuiGrid-root': { width: '100%' } },
+            }}>
+              <Grid size={{ xs: 12, sm: 4 }}>
+                <Typography variant="caption" color="text.secondary" sx={{ mb: 0.5, display: "block" }}>
+                  Interval
+                </Typography>
+                <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
+                  <IconButton
+                    size="small"
+                    onClick={() => {
+                      if (recurrenceInterval > 1) handleRecurrenceIntervalChange(String(recurrenceInterval - 1));
+                    }}
+                    disabled={(isShared && !isOnline) || recurrenceInterval <= 1}
+                    aria-label="Decrease interval"
+                  >
+                    <KeyboardArrowDownIcon />
+                  </IconButton>
+                  <Typography variant="h6" sx={{ minWidth: 32, textAlign: "center" }}>
+                    {recurrenceInterval}
+                  </Typography>
+                  <IconButton
+                    size="small"
+                    onClick={() => {
+                      if (recurrenceInterval < 365) handleRecurrenceIntervalChange(String(recurrenceInterval + 1));
+                    }}
+                    disabled={(isShared && !isOnline) || recurrenceInterval >= 365}
+                    aria-label="Increase interval"
+                  >
+                    <KeyboardArrowUpIcon />
+                  </IconButton>
+                </Box>
+              </Grid>
+              <Grid size={{ xs: 12, sm: dueTime ? 8 : 4 }}>
+                <Typography variant="caption" color="text.secondary" sx={{ mb: 0.5, display: "block" }}>
+                  Unit
+                </Typography>
+                <ToggleButtonGroup
+                  value={recurrenceUnit}
+                  exclusive
+                  onChange={(_, val) => { if (val) handleRecurrenceUnitChange(val); }}
+                  size="small"
+                  fullWidth
+                  disabled={isShared && !isOnline}
+                >
+                  {dueTime && <ToggleButton value="minutes">Mins</ToggleButton>}
+                  {dueTime && <ToggleButton value="hours">Hours</ToggleButton>}
+                  <ToggleButton value="days">Days</ToggleButton>
+                  <ToggleButton value="weeks">Weeks</ToggleButton>
+                  <ToggleButton value="months">Months</ToggleButton>
+                </ToggleButtonGroup>
+              </Grid>
+              <Grid size={{ xs: 12, sm: 4 }}>
+                <Typography variant="caption" color="text.secondary" sx={{ mb: 0.5, display: "block" }}>
+                  Repeated from
+                </Typography>
+                <ToggleButtonGroup
+                  value={recurrenceAnchor}
+                  exclusive
+                  onChange={(_, val) => { if (val) handleRecurrenceAnchorChange(val); }}
+                  size="small"
+                  fullWidth
+                  disabled={isShared && !isOnline}
+                >
+                  <ToggleButton value="due_date">Due</ToggleButton>
+                  <ToggleButton value="completed_date">Completed</ToggleButton>
+                </ToggleButtonGroup>
+              </Grid>
+            </Grid>
+          )}
+        </Paper>
+      )}
+    </>
+  );
+  const subtaskList = (
+    <>
+      {/* Subtasks section */}
+      <Box display="flex" alignItems="center" justifyContent="space-between">
+        <Box display="flex" alignItems="baseline" gap={1}>
+          <Typography component={desktop ? "h2" : "h6"} variant="h6">Subtasks</Typography>
+          <Typography variant="caption" color="textSecondary">
+            ({taskSubtasks.filter((st) => st.isCompleted).length}/{taskSubtasks.length})
+          </Typography>
+        </Box>
+        {taskSubtasks.length < 50 && (
+          desktop ? (
+            <Button size="small" startIcon={<AddIcon />} onClick={handleAddSubtask} disabled={isShared && !isOnline}>
+              Add subtask
+            </Button>
+          ) : (
+            <IconButton size="small" onClick={handleAddSubtask} disabled={isShared && !isOnline} aria-label="Add subtask">
+              <AddIcon />
+            </IconButton>
+          )
+        )}
+      </Box>
+
+      <List dense>
+        {taskSubtasks.map((st: Subtask) => (
+          <ListItem
+            key={st.recordID}
+            disablePadding
+            sx={{ display: "flex", alignItems: "center" }}
+          >
+            <ListItemIcon sx={{ minWidth: 36 }}>
+              <Checkbox
+                edge="start"
+                checked={st.isCompleted}
+                onChange={() => handleToggleSubtask(st.recordID)}
+                disabled={isShared && !isOnline}
+              />
+            </ListItemIcon>
+            <TextField
+              variant="standard"
+              fullWidth
+              multiline
+              inputRef={(el) => {
+                if (el && st.recordID === focusedSubtaskId) {
+                  el.focus();
+                  setFocusedSubtaskId(null);
+                }
+              }}
+              onFocus={() => {
+                setSelectedSubtaskId(st.recordID);
+              }}
+              onBlur={() => {
+                if (selectedSubtaskId === st.recordID)
+                  setSelectedSubtaskId(null);
+              }}
+              value={st.title}
+              onChange={(e) =>
+                updateSubtaskTitle(st.recordID, e.target.value)
+              }
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !e.shiftKey) {
+                  e.preventDefault();
+                  handleAddSubtask();
+                }
+              }}
+              disabled={isShared && !isOnline}
+              inputProps={{ maxLength: 255 }}
+              sx={{
+                flex: 1,
+                minWidth: 0,
+                "& .MuiInput-input": {
+                  py: 0.5,
+                  textDecoration: st.isCompleted ? "line-through" : "none",
+                  opacity: st.isCompleted ? 0.6 : 1,
+                },
+              }}
+            />
+            {isCreator && selectedSubtaskId === st.recordID && (
+              <IconButton
+                aria-label="delete subtask"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => handleDeleteSubtask(st.recordID)}
+                size="small"
+              >
+                <CloseIcon fontSize="small" />
+              </IconButton>
+            )}
+          </ListItem>
+        ))}
+      </List>
+    </>
+  );
+  const completionButton = (
+    <Button
+      fullWidth={!desktop}
+      variant="contained"
+      color={task.status === "open" ? "success" : "warning"}
+      onClick={handleCompleteReopen}
+      disabled={isShared && !isOnline}
+      startIcon={task.status === "open" ? <CheckCircleIcon /> : <ReplayIcon />}
+      sx={desktop ? { whiteSpace: "nowrap" } : { mt: 3, mb: 2, borderRadius: 2, py: 1.2, textTransform: "none", fontWeight: 600, fontSize: "0.95rem" }}
+    >
+      {task.status === "open" ? (desktop ? "Mark complete" : "Complete") : "Reopen Task"}
+    </Button>
+  );
 
   return (
     <LocalizationProvider dateAdapter={AdapterDayjs}>
-      <Box sx={{ pb: 10, maxWidth: embedded ? "100%" : 600, mx: "auto", width: "100%" }}>
+      <Box sx={{
+        pb: 10, maxWidth: embedded ? "100%" : 600, mx: "auto", width: "100%",
+        '@container (min-width: 0px)': { pb: 1, maxWidth: desktop ? 'none' : 1040 },
+      }}>
         {/* Header with back button and menu */}
         <Box
           display="flex"
-          alignItems="flex-start"
+          alignItems={desktop ? "center" : "flex-start"}
           justifyContent="space-between"
-          sx={{ mb: 1 }}
+          sx={{ mb: desktop ? 2 : 1, gap: desktop ? 1 : 0 }}
         >
-          <IconButton onClick={handleBack} aria-label="Back">
-            <ArrowBackIcon />
-          </IconButton>
-          {/* Project assignment */}
-          <Autocomplete
-            size="small"
-            options={projects}
-            getOptionLabel={(option) => option.name}
-            value={projects.find((p) => p.recordID === projectID) || null}
-            onChange={(_, newValue) => handleProjectChange(newValue?.recordID || "")}
-            disabled={isShared && !isOnline}
-            sx={{ flex: 1, minWidth: 0 }}
-            renderInput={(params) => (
-              <TextField {...params} placeholder="Project" variant="outlined" />
-            )}
-          />
+          <DetailBackButton desktop={desktop} onClick={handleBack} label={desktop && backLabel === "Back" ? "Back to tasks" : backLabel} />
+          {desktop ? completionButton : projectField}
           {isCreator && (
             <>
               <IconButton
@@ -687,306 +1025,32 @@ export default function TaskDetailPage({ id: idProp, onBack }: TaskDetailPagePro
           </Alert>
         )}
 
-        {/* Title input */}
-        <TextField
-          fullWidth
-          multiline
-          variant="standard"
-          placeholder="Untitled"
-          value={title}
-          onChange={(e) => {
-            const val = e.target.value;
-            if (val.length <= 255) {
-              setTitle(val);
-              const validation = validateTaskTitle(val);
-              setTitleError(validation.valid ? null : validation.error || null);
-            }
-          }}
-          autoFocus={task.title.trim().length === 0}
-          error={!!titleError}
-          helperText={titleError || undefined}
-          sx={{
-            mt: 2,
-            mb: 1,
-            "& .MuiInput-input": { fontSize: "1.5rem", fontWeight: 500 },
-          }}
-          disabled={isShared && !isOnline}
-        />
-
-        {/* Body textarea */}
-        <TextField
-          fullWidth
-          placeholder="Add a description..."
-          value={body}
-          onChange={(e) => setBody(e.target.value)}
-          multiline
-          minRows={3}
-          maxRows={10}
-          sx={{
-            mb: 2,
-            mt: 1,
-            "& .MuiInput-underline:before": { display: "none" },
-            "& .MuiInput-underline:after": { display: "none" },
-          }}
-          variant='standard'
-          disabled={isShared && !isOnline}
-        />
-
-        {/* Due date picker, time picker, and Complete/Reopen button */}
-        <Grid container spacing={2} sx={{ mb: 2 }}>
-          <Grid size={{ xs: 12, sm: 6 }}>
-            <Box sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
-              <IconButton
-                size="small"
-                onClick={() => handleDueDateChange(dueDate ? dueDate.subtract(1, "day") : dayjs().subtract(1, "day"))}
-                disabled={isShared && !isOnline}
-                aria-label="Decrease due date by one day"
-              >
-                <KeyboardArrowDownIcon />
-              </IconButton>
-              <DatePicker
-                label="Due Date"
-                value={dueDate}
-                onChange={handleDueDateChange}
-                closeOnSelect
-                slotProps={{
-                  textField: { fullWidth: true, size: "small", sx: dueDateStatusSx },
-                  field: { clearable: true },
-                  actionBar: { actions: ['today', 'clear'] },
-                }}
-                disabled={isShared && !isOnline}
-              />
-              <IconButton
-                size="small"
-                onClick={() => handleDueDateChange(dueDate ? dueDate.add(1, "day") : dayjs().add(1, "day"))}
-                disabled={isShared && !isOnline}
-                aria-label="Increase due date by one day"
-              >
-                <KeyboardArrowUpIcon />
-              </IconButton>
+        <Box sx={desktop ? {
+          display: "grid", gridTemplateColumns: "minmax(0, 1fr) minmax(300px, 32%)", gap: 2.5, alignItems: "start",
+        } : { display: "contents" }}>
+          <Box sx={desktop ? { display: "grid", gap: 2.5, minWidth: 0 } : { display: "contents" }}>
+            <Box sx={desktop ? { pt: 0.5, minWidth: 0 } : { display: "contents" }}>{taskFields}</Box>
+            {!desktop && scheduleFields}
+            <Box component={desktop ? "section" : "div"} aria-label={desktop ? "Subtasks" : undefined}
+              sx={desktop ? {
+                pt: 2, borderTop: 1, borderColor: "divider",
+                "& .MuiListItem-root + .MuiListItem-root": { borderTop: 1, borderColor: "divider" },
+              } : { display: "contents" }}>
+              {subtaskList}
             </Box>
-          </Grid>
-          {dueDate && (
-            <Grid size={{ xs: 12, sm: 6 }}>
-              <Box sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
-                <IconButton
-                  size="small"
-                  onClick={() => handleDueTimeChange(dueTime ? dueTime.subtract(1, "hour") : dayjs().startOf("hour").subtract(1, "hour"))}
-                  disabled={(isShared && !isOnline) || !dueDate}
-                  aria-label="Decrease due time by one hour"
-                >
-                  <KeyboardArrowDownIcon />
-                </IconButton>
-                <TimePicker
-                  label="Due Time"
-                  value={dueTime}
-                  onChange={handleDueTimeChange}
-                  slotProps={{
-                    textField: { fullWidth: true, size: "small", sx: dueTimeStatusSx },
-                    field: { clearable: true },
-                  }}
-                  disabled={(isShared && !isOnline) || !dueDate}
-                />
-                <IconButton
-                  size="small"
-                  onClick={() => handleDueTimeChange(dueTime ? dueTime.add(1, "hour") : dayjs().startOf("hour").add(1, "hour"))}
-                  disabled={(isShared && !isOnline) || !dueDate}
-                  aria-label="Increase due time by one hour"
-                >
-                  <KeyboardArrowUpIcon />
-                </IconButton>
-              </Box>
-            </Grid>
-          )}
-        </Grid>
-
-        {/* Recurrence settings */}
-        {dueDate && (
-          <Paper variant="outlined" sx={{ p: 2, mt: 2, mb: 2, borderRadius: 2 }}>
-            <ToggleButton
-              value="recurring"
-              selected={isRecurring}
-              onChange={() => handleRecurrenceToggle(!isRecurring)}
-              disabled={isShared && !isOnline}
-              size="small"
-              sx={{ textTransform: "none", gap: 0.5 }}
-            >
-              <Checkbox checked={isRecurring} size="small" sx={{ p: 0 }} tabIndex={-1} />
-              Recurring
-            </ToggleButton>
-
-            {isRecurring && (
-              <Grid container spacing={2} alignItems="center" sx={{ mt: 1 }}>
-                <Grid size={{ xs: 12, sm: 4 }}>
-                  <Typography variant="caption" color="text.secondary" sx={{ mb: 0.5, display: "block" }}>
-                    Interval
-                  </Typography>
-                  <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
-                    <IconButton
-                      size="small"
-                      onClick={() => {
-                        if (recurrenceInterval > 1) handleRecurrenceIntervalChange(String(recurrenceInterval - 1));
-                      }}
-                      disabled={(isShared && !isOnline) || recurrenceInterval <= 1}
-                      aria-label="Decrease interval"
-                    >
-                      <KeyboardArrowDownIcon />
-                    </IconButton>
-                    <Typography variant="h6" sx={{ minWidth: 32, textAlign: "center" }}>
-                      {recurrenceInterval}
-                    </Typography>
-                    <IconButton
-                      size="small"
-                      onClick={() => {
-                        if (recurrenceInterval < 365) handleRecurrenceIntervalChange(String(recurrenceInterval + 1));
-                      }}
-                      disabled={(isShared && !isOnline) || recurrenceInterval >= 365}
-                      aria-label="Increase interval"
-                    >
-                      <KeyboardArrowUpIcon />
-                    </IconButton>
-                  </Box>
-                </Grid>
-                <Grid size={{ xs: 12, sm: dueTime ? 8 : 4 }}>
-                  <Typography variant="caption" color="text.secondary" sx={{ mb: 0.5, display: "block" }}>
-                    Unit
-                  </Typography>
-                  <ToggleButtonGroup
-                    value={recurrenceUnit}
-                    exclusive
-                    onChange={(_, val) => { if (val) handleRecurrenceUnitChange(val); }}
-                    size="small"
-                    fullWidth
-                    disabled={isShared && !isOnline}
-                  >
-                    {dueTime && <ToggleButton value="minutes">Mins</ToggleButton>}
-                    {dueTime && <ToggleButton value="hours">Hours</ToggleButton>}
-                    <ToggleButton value="days">Days</ToggleButton>
-                    <ToggleButton value="weeks">Weeks</ToggleButton>
-                    <ToggleButton value="months">Months</ToggleButton>
-                  </ToggleButtonGroup>
-                </Grid>
-                <Grid size={{ xs: 12, sm: 4 }}>
-                  <Typography variant="caption" color="text.secondary" sx={{ mb: 0.5, display: "block" }}>
-                    Repeated from
-                  </Typography>
-                  <ToggleButtonGroup
-                    value={recurrenceAnchor}
-                    exclusive
-                    onChange={(_, val) => { if (val) handleRecurrenceAnchorChange(val); }}
-                    size="small"
-                    fullWidth
-                    disabled={isShared && !isOnline}
-                  >
-                    <ToggleButton value="due_date">Due</ToggleButton>
-                    <ToggleButton value="completed_date">Completed</ToggleButton>
-                  </ToggleButtonGroup>
-                </Grid>
-              </Grid>
-            )}
-          </Paper>
-        )}
-
-        {/* Subtasks section */}
-        <Box display="flex" alignItems="center" justifyContent="space-between">
-          <Box display="flex" alignItems="baseline" gap={1}>
-            <Typography variant="h6">Subtasks</Typography>
-            <Typography variant="caption" color="textSecondary">
-              ({taskSubtasks.filter((st) => st.isCompleted).length}/{taskSubtasks.length})
-            </Typography>
           </Box>
-          {taskSubtasks.length < 50 && (
-            <IconButton
-              size="small"
-              onClick={handleAddSubtask}
-              disabled={isShared && !isOnline}
-              aria-label="Add subtask"
-            >
-              <AddIcon />
-            </IconButton>
+          {desktop && (
+            <Box component="aside" aria-label="Task schedule" sx={{
+              minWidth: 0, pl: 2.5, borderLeft: 1, borderColor: "divider", containerType: "inline-size",
+            }}>
+              <Typography component="h2" variant="h6" fontWeight={700} sx={{ mb: 2 }}>Schedule</Typography>
+              <Box sx={{ mb: 2 }}>{projectField}</Box>
+              {scheduleFields}
+              <SharingDetails creatorID={task.creatorID} projectID={projectID} />
+            </Box>
           )}
         </Box>
-
-        <List dense>
-          {taskSubtasks.map((st: Subtask) => (
-            <ListItem
-              key={st.recordID}
-              disablePadding
-              sx={{ display: "flex", alignItems: "center" }}
-            >
-              <ListItemIcon sx={{ minWidth: 36 }}>
-                <Checkbox
-                  edge="start"
-                  checked={st.isCompleted}
-                  onChange={() => handleToggleSubtask(st.recordID)}
-                  disabled={isShared && !isOnline}
-                />
-              </ListItemIcon>
-              <TextField
-                variant="standard"
-                fullWidth
-                multiline
-                inputRef={(el) => {
-                  if (el && st.recordID === focusedSubtaskId) {
-                    el.focus();
-                    setFocusedSubtaskId(null);
-                  }
-                }}
-                onFocus={() => {
-                  setSelectedSubtaskId(st.recordID);
-                }}
-                onBlur={() => {
-                  if (selectedSubtaskId === st.recordID)
-                    setSelectedSubtaskId(null);
-                }}
-                value={st.title}
-                onChange={(e) =>
-                  updateSubtaskTitle(st.recordID, e.target.value)
-                }
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" && !e.shiftKey) {
-                    e.preventDefault();
-                    handleAddSubtask();
-                  }
-                }}
-                disabled={isShared && !isOnline}
-                inputProps={{ maxLength: 255 }}
-                sx={{
-                  flex: 1,
-                  minWidth: 0,
-                  "& .MuiInput-input": {
-                    py: 0.5,
-                    textDecoration: st.isCompleted ? "line-through" : "none",
-                    opacity: st.isCompleted ? 0.6 : 1,
-                  },
-                }}
-              />
-              {isCreator && selectedSubtaskId === st.recordID && (
-                <IconButton
-                  aria-label="delete subtask"
-                  onMouseDown={(e) => e.preventDefault()}
-                  onClick={() => handleDeleteSubtask(st.recordID)}
-                  size="small"
-                >
-                  <CloseIcon fontSize="small" />
-                </IconButton>
-              )}
-            </ListItem>
-          ))}
-        </List>
-
-        {/* Complete / Reopen button */}
-        <Button
-          fullWidth
-          variant="contained"
-          color={task.status === "open" ? "success" : "warning"}
-          onClick={handleCompleteReopen}
-          disabled={isShared && !isOnline}
-          startIcon={task.status === "open" ? <CheckCircleIcon /> : <ReplayIcon />}
-          sx={{ mt: 3, mb: 2, borderRadius: 2, py: 1.2, textTransform: "none", fontWeight: 600, fontSize: "0.95rem" }}
-        >
-          {task.status === "open" ? "Complete" : "Reopen Task"}
-        </Button>
+        {!desktop && completionButton}
 
         {/* Delete confirmation dialog */}
         <Dialog

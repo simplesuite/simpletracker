@@ -1,4 +1,8 @@
-import React, { useEffect, useState, useCallback, useMemo } from 'react';
+import LinearProgress from '@mui/material/LinearProgress';
+import { useDesktopLayout } from '../lib/useDesktopLayout';
+import { DetailBackButton, detailPanelSx } from './desktop/DetailControls';
+import SharingDetails from './desktop/SharingDetails';
+import React, { useEffect, useLayoutEffect, useState, useCallback, useMemo } from 'react';
 import { useParams, useNavigate, useLocation } from 'react-router-dom';
 import { useTheme } from '@mui/material/styles';
 import useMediaQuery from '@mui/material/useMediaQuery';
@@ -62,18 +66,23 @@ import ListItemAvatar from '@mui/material/ListItemAvatar';
 import type { Task, ProjectShared } from '@simpletracker/core';
 
 interface ProjectDetailPageProps {
-    /** When provided, use this id instead of the route param (embedded/split-view mode). */
+    /** When provided, use this id instead of the route param (when hosted by another view). */
     id?: string;
-    /** When provided, called instead of navigating to /projects (embedded/split-view mode). */
+    /** When provided, called instead of navigating to /projects (when hosted by another view). */
     onBack?: () => void;
 }
 
+type ProjectChild = { type: 'note' | 'task'; id: string };
+type ProjectPageState = { editing?: boolean; projectChild?: ProjectChild };
+
 export default function ProjectDetailPage({ id: idProp, onBack }: ProjectDetailPageProps = {}) {
+    const desktop = useDesktopLayout();
     const params = useParams<{ id: string }>();
     const id = idProp ?? params.id;
     const navigate = useNavigate();
     const location = useLocation();
-    // Close the detail view: use the provided callback (split-view) or navigate to the list.
+    const pageState = location.state as ProjectPageState | null;
+    // Close the detail view: use the provided callback or navigate to the list.
     const closeDetail = useCallback(() => {
         if (onBack) {
             onBack();
@@ -85,37 +94,39 @@ export default function ProjectDetailPage({ id: idProp, onBack }: ProjectDetailP
     const theme = useTheme();
     const fullScreenDialog = useMediaQuery(theme.breakpoints.down('md'));
 
-    // A note or task opened from within this project. Rendered in a dialog so
-    // the user stays on the project page (no section switch); closing it returns
-    // here. On mobile the dialog is full-screen and the browser/hardware back
-    // button also returns to the project since we never navigated away.
-    const [openChild, setOpenChild] = useState<{ type: 'note' | 'task'; id: string } | null>(null);
+    const [dialogChild, setDialogChild] = useState<ProjectChild | null>(null);
+    const routeChild = pageState?.projectChild;
+    const openChild = routeChild ?? dialogChild;
+    const showChildInPage = Boolean(openChild && !fullScreenDialog);
 
-    // Opening a child pushes a history entry so the browser back button closes
-    // the dialog (returning to the project) instead of leaving the page.
-    const openChildNote = useCallback((noteID: string) => {
-        window.history.pushState({ childOpen: true }, '');
-        setOpenChild({ type: 'note', id: noteID });
-    }, []);
-    const openChildTask = useCallback((taskID: string) => {
-        window.history.pushState({ childOpen: true }, '');
-        setOpenChild({ type: 'task', id: taskID });
-    }, []);
+    const openProjectChild = (child: ProjectChild) => {
+        if (fullScreenDialog) {
+            window.history.pushState({ childOpen: true }, '');
+            setDialogChild(child);
+            return;
+        }
+        navigate({ pathname: location.pathname, search: location.search, hash: location.hash }, {
+            state: { ...pageState, projectChild: child },
+        });
+    };
+    const openChildNote = (noteID: string) => openProjectChild({ type: 'note', id: noteID });
+    const openChildTask = (taskID: string) => openProjectChild({ type: 'task', id: taskID });
 
-    // In-app close (the dialog's own back/close button): step back through the
-    // history entry we pushed. The popstate listener below clears the state,
-    // keeping both close paths (button + browser back) consistent.
     const closeChild = useCallback(() => {
-        window.history.back();
-    }, []);
+        if (routeChild) navigate(-1);
+        else window.history.back();
+    }, [navigate, routeChild]);
 
-    // When a child dialog is open, browser/hardware back closes it.
     useEffect(() => {
-        if (!openChild) return;
-        const handlePop = () => setOpenChild(null);
+        if (!dialogChild) return;
+        const handlePop = () => setDialogChild(null);
         window.addEventListener('popstate', handlePop);
         return () => window.removeEventListener('popstate', handlePop);
-    }, [openChild]);
+    }, [dialogChild]);
+
+    useLayoutEffect(() => {
+        if (showChildInPage) window.scrollTo(0, 0);
+    }, [showChildInPage]);
 
     const projects = useProjectStore((s) => s.projects);
     const loading = useProjectStore((s) => s.loading);
@@ -201,10 +212,7 @@ export default function ProjectDetailPage({ id: idProp, onBack }: ProjectDetailP
     const [completedMenuAnchor, setCompletedMenuAnchor] = useState<null | HTMLElement>(null);
     const [deleteCompletedDialogOpen, setDeleteCompletedDialogOpen] = useState(false);
     const [deletingCompleted, setDeletingCompleted] = useState(false);
-    const [editing, setEditing] = useState(() => {
-        const state = location.state as { editing?: boolean } | null;
-        return state?.editing ?? false;
-    });
+    const [editing, setEditing] = useState(() => pageState?.editing ?? false);
     const [searchQuery, setSearchQuery] = useState('');
     const [archivedNotesExpanded, setArchivedNotesExpanded] = useState(false);
 
@@ -488,24 +496,69 @@ export default function ProjectDetailPage({ id: idProp, onBack }: ProjectDetailP
         return { label: `${label}${timeSuffix}`, color: 'default' };
     };
 
-    // Embedded (split-view) mode fills the pane; full-page mode keeps the centered column.
+    // Hosted details fill the available width.
     const embedded = idProp != null;
 
-    return (
-        <Box sx={{ maxWidth: embedded ? '100%' : 600, mx: 'auto', width: '100%' }}>
+    const childDetail = openChild?.type === 'note' ? (
+        <NoteDetailPage key={openChild.id} id={openChild.id} onBack={closeChild}
+            backLabel={showChildInPage ? 'Back to project' : undefined} />
+    ) : openChild?.type === 'task' ? (
+        <TaskDetailPage key={openChild.id} id={openChild.id} onBack={closeChild}
+            backLabel={showChildInPage ? 'Back to project' : undefined} />
+    ) : null;
+
+    const projectTotalTasks = desktop ? tasks.filter(task => task.projectID === id) : [];
+    const completedTotal = projectTotalTasks.filter(task => task.status === 'completed').length;
+    const showSharing = desktop && Boolean((currentUserID && !isCreator) || shares.length);
+    const projectNoteSurfaceSx = desktop ? {
+        bgcolor: theme.palette.mode === 'dark' ? '#2b2d31' : '#f0f2f5',
+        '&:hover': { bgcolor: theme.palette.mode === 'dark' ? '#32353a' : '#e8ecf0' },
+        '& .MuiTypography-caption, & .MuiTypography-body2': {
+            color: theme.palette.mode === 'dark' ? 'text.secondary' : '#475569',
+        },
+    } : undefined;
+    const searchField = (
+        <TextField
+            size="small"
+            placeholder="Search notes & tasks..."
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            fullWidth
+            sx={desktop ? { maxWidth: 420, bgcolor: "background.paper" } : { mb: 2 }}
+            slotProps={{
+                htmlInput: desktop ? { 'aria-label': 'Search project notes and tasks' } : undefined,
+                input: {
+                    startAdornment: (
+                        <InputAdornment position="start">
+                            <SearchIcon fontSize="small" color="action" />
+                        </InputAdornment>
+                    ),
+                    endAdornment: searchQuery ? (
+                        <InputAdornment position="end">
+                            <IconButton size="small" onClick={() => setSearchQuery('')} aria-label="Clear search">
+                                <ClearIcon fontSize="small" />
+                            </IconButton>
+                        </InputAdornment>
+                    ) : null,
+                },
+            }}
+        />
+    );
+
+    const projectContent = (
+        <Box hidden={showChildInPage} sx={{ maxWidth: embedded ? '100%' : 600, mx: 'auto', width: '100%' }}>
             {/* Header with back button and menu */}
-            <Box display="flex" alignItems="flex-start" justifyContent="space-between" sx={{ mb: 1 }}>
-                <IconButton onClick={handleBack} aria-label="Back to projects">
-                    <ArrowBackIcon />
-                </IconButton>
+            <Box display="flex" alignItems={desktop ? "center" : "flex-start"} justifyContent="space-between"
+                sx={{ mb: desktop ? 2 : 1, gap: desktop ? 1 : 0, flexWrap: desktop ? "wrap" : undefined }}>
+                <DetailBackButton desktop={desktop} label="Back to projects" onClick={handleBack} />
                 {/* Shared indicator avatars */}
-                {!isCreator && (
+                {!desktop && !isCreator && (
                     <Avatar
                         src={`https://api.dicebear.com/9.x/shapes/svg?seed=${project.creatorID}`}
                         sx={{ width: 28, height: 28, mt: 0.75, mr: 0.75 }}
                     />
                 )}
-                {isCreator && shares.length > 0 && (
+                {!desktop && isCreator && shares.length > 0 && (
                     <Box sx={{ display: 'flex', mt: 0.75, mr: 0.75 }}>
                         {shares.slice(0, 3).map((share) => (
                             <Avatar
@@ -516,31 +569,19 @@ export default function ProjectDetailPage({ id: idProp, onBack }: ProjectDetailP
                         ))}
                     </Box>
                 )}
-                {/* Search bar */}
-                <TextField
-                    size="small"
-                    placeholder="Search notes & tasks..."
-                    value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
-                    fullWidth
-                    sx={{ mb: 2 }}
-                    slotProps={{
-                        input: {
-                            startAdornment: (
-                                <InputAdornment position="start">
-                                    <SearchIcon fontSize="small" color="action" />
-                                </InputAdornment>
-                            ),
-                            endAdornment: searchQuery ? (
-                                <InputAdornment position="end">
-                                    <IconButton size="small" onClick={() => setSearchQuery('')} aria-label="Clear search">
-                                        <ClearIcon fontSize="small" />
-                                    </IconButton>
-                                </InputAdornment>
-                            ) : null,
-                        },
-                    }}
-                />
+                {!desktop && searchField}
+                {desktop && isCreator && (
+                    <>
+                        <Button variant="outlined" startIcon={editing ? <EditOffIcon /> : <EditIcon />}
+                            onClick={() => setEditing(!editing)}>
+                            {editing ? 'Done editing' : 'Edit details'}
+                        </Button>
+                        <Button variant="outlined" startIcon={<ShareIcon />} disabled={!hasPro}
+                            onClick={() => setShareDialogOpen(true)}>
+                            {hasPro ? 'Share' : 'Share (Pro)'}
+                        </Button>
+                    </>
+                )}
                 {isCreator && (
                     <>
                         <IconButton
@@ -558,14 +599,18 @@ export default function ProjectDetailPage({ id: idProp, onBack }: ProjectDetailP
                             open={menuOpen}
                             onClose={() => setMenuAnchorEl(null)}
                         >
-                            <MenuItem onClick={() => { setMenuAnchorEl(null); setEditing(!editing); }}>
-                                <ListItemIcon>{editing ? <EditOffIcon fontSize="small" /> : <EditIcon fontSize="small" />}</ListItemIcon>
-                                <ListItemText>{editing ? 'Done editing' : 'Edit details'}</ListItemText>
-                            </MenuItem>
-                            <MenuItem onClick={() => { setMenuAnchorEl(null); setShareDialogOpen(true); }} disabled={!hasPro}>
-                                <ListItemIcon><ShareIcon fontSize="small" /></ListItemIcon>
-                                <ListItemText>{hasPro ? 'Share' : 'Share (Pro)'}</ListItemText>
-                            </MenuItem>
+                            {!desktop && (
+                                <MenuItem onClick={() => { setMenuAnchorEl(null); setEditing(!editing); }}>
+                                    <ListItemIcon>{editing ? <EditOffIcon fontSize="small" /> : <EditIcon fontSize="small" />}</ListItemIcon>
+                                    <ListItemText>{editing ? 'Done editing' : 'Edit details'}</ListItemText>
+                                </MenuItem>
+                            )}
+                            {!desktop && (
+                                <MenuItem onClick={() => { setMenuAnchorEl(null); setShareDialogOpen(true); }} disabled={!hasPro}>
+                                    <ListItemIcon><ShareIcon fontSize="small" /></ListItemIcon>
+                                    <ListItemText>{hasPro ? 'Share' : 'Share (Pro)'}</ListItemText>
+                                </MenuItem>
+                            )}
                             <MenuItem onClick={() => { setMenuAnchorEl(null); setDeleteDialogOpen(true); }}>
                                 <ListItemIcon><DeleteIcon fontSize="small" color="error" /></ListItemIcon>
                                 <ListItemText sx={{ color: 'error.main' }}>Delete</ListItemText>
@@ -582,187 +627,124 @@ export default function ProjectDetailPage({ id: idProp, onBack }: ProjectDetailP
                 </Alert>
             )}
 
-            {/* Project Name & Description */}
-            {editing ? (
-                <>
-                    <TextField
-                        fullWidth
-                        variant="standard"
-                        label="Project Name"
-                        autoFocus
-                        value={name}
-                        onFocus={(e) => (e.target as HTMLInputElement).select()}
-                        onChange={(e) => {
-                            setName(e.target.value);
-                            if (nameError) {
-                                const validation = validateProjectName(e.target.value);
-                                if (validation.valid) setNameError('');
-                            }
-                        }}
-                        onBlur={handleNameBlur}
-                        error={!!nameError}
-                        helperText={nameError}
-                        inputProps={{ maxLength: 100 }}
-                        sx={{ mb: 2 }}
-                    />
-                    <TextField
-                        fullWidth
-                        label="Description"
-                        value={description}
-                        onChange={(e) => setDescription(e.target.value)}
-                        onBlur={handleDescriptionBlur}
-                        multiline
-                        minRows={2}
-                        maxRows={6}
-                        sx={{ mb: 2 }}
-                    />
-                </>
-            ) : (
-                <Box sx={{ mb: 2 }}>
-                    <Typography variant="h4" sx={{ fontWeight: 600, fontStyle: project.name ? 'normal' : 'italic', color: project.name ? 'text.primary' : 'text.secondary' }}>
-                        {project.name || 'Untitled'}
-                    </Typography>
-                    {project.description && (
-                        <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5, whiteSpace: 'pre-wrap' }}>
-                            {project.description}
-                        </Typography>
+            <Box sx={desktop ? {
+                ...detailPanelSx, mb: 2.5, display: 'grid', alignItems: 'center', gap: 3,
+                gridTemplateColumns: projectTotalTasks.length || showSharing ? 'minmax(0, 1fr) minmax(200px, 30%)' : 'minmax(0, 1fr)',
+            } : { display: 'contents' }}>
+                <Box sx={desktop ? { minWidth: 0 } : { display: 'contents' }}>
+                    {/* Project Name & Description */}
+                    {editing ? (
+                        <>
+                            <TextField
+                                fullWidth
+                                variant="standard"
+                                label="Project Name"
+                                autoFocus
+                                value={name}
+                                onFocus={(e) => (e.target as HTMLInputElement).select()}
+                                onChange={(e) => {
+                                    setName(e.target.value);
+                                    if (nameError) {
+                                        const validation = validateProjectName(e.target.value);
+                                        if (validation.valid) setNameError('');
+                                    }
+                                }}
+                                onBlur={handleNameBlur}
+                                error={!!nameError}
+                                helperText={nameError}
+                                inputProps={{ maxLength: 100 }}
+                                sx={{ mb: 2 }}
+                            />
+                            <TextField
+                                fullWidth
+                                label="Description"
+                                value={description}
+                                onChange={(e) => setDescription(e.target.value)}
+                                onBlur={handleDescriptionBlur}
+                                multiline
+                                minRows={2}
+                                maxRows={6}
+                                sx={{ mb: 2 }}
+                            />
+                        </>
+                    ) : (
+                        <Box sx={{ mb: desktop ? 0 : 2 }}>
+                            <Typography variant="h4" component={desktop ? "h1" : "h4"} sx={{
+                                fontWeight: 600, fontStyle: project.name ? 'normal' : 'italic',
+                                color: project.name ? 'text.primary' : 'text.secondary',
+                                '@container (min-width: 0px)': { overflowWrap: 'anywhere', fontSize: desktop ? 'clamp(1.9rem, 3.4vw, 2.65rem)' : '1.75rem', letterSpacing: '-0.035em' },
+                            }}>
+                                {project.name || 'Untitled'}
+                            </Typography>
+                            {project.description && (
+                                <Typography variant="body2" color="text.secondary" sx={{
+                                    mt: 0.5, whiteSpace: 'pre-wrap', '@container (min-width: 0px)': { overflowWrap: 'anywhere' },
+                                }}>
+                                    {project.description}
+                                </Typography>
+                            )}
+                        </Box>
                     )}
                 </Box>
-            )}
-
-            {/* Notes in this project */}
-            <Box display="flex" alignItems="center" justifyContent="space-between">
-                <Typography variant="h6" gutterBottom>
-                    Notes
-                </Typography>
-                <Button
-                    size="small"
-                    startIcon={<AddIcon />}
-                    onClick={handleAddNote}
-                >
-                    Add Note
-                </Button>
-            </Box>
-            {projectNotes.length === 0 ? (
-                <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-                    No notes in this project.
-                </Typography>
-            ) : (
-                <Grid container spacing={1.5} sx={{ mb: 2 }}>
-                    {projectNotes.map((note) => (
-                        <Grid size={6} key={note.recordID}>
-                            <Paper
-                                elevation={4}
-                                sx={{
-                                    borderColor: note.pinned ? 'primary.main' : 'divider',
-                                    borderRadius: "12px",
-                                    cursor: 'pointer',
-                                    height: '100%',
-                                }}
-                                onClick={() => openChildNote(note.recordID)}
-                            >
-                                <Box sx={{ p: 1, py: 1.5, display: 'flex', flexDirection: 'column', height: '100%' }}>
-                                    <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, mb: 0.5 }}>
-                                        {note.pinned && <PushPinIcon color="primary" sx={{ fontSize: 14 }} />}
-                                        {note.noteType === 'list'
-                                            ? <ChecklistIcon color="action" sx={{ fontSize: 14 }} />
-                                            : <NotesIcon color="action" sx={{ fontSize: 14 }} />
-                                        }
-                                        <Typography
-                                            variant="subtitle2"
-                                            noWrap
-                                            sx={{
-                                                flex: 1,
-                                                fontStyle: note.title ? 'normal' : 'italic',
-                                                color: note.title ? 'text.primary' : 'text.secondary',
-                                            }}
-                                        >
-                                            {note.title || 'Untitled'}
-                                        </Typography>
-                                    </Box>
-                                    {note.noteType !== 'list' && note.body && (
-                                        <Typography
-                                            variant="body2"
-                                            color="text.secondary"
-                                            sx={{
-                                                display: '-webkit-box',
-                                                WebkitLineClamp: 2,
-                                                WebkitBoxOrient: 'vertical',
-                                                overflow: 'hidden',
-                                                fontSize: '0.75rem',
-                                                mb: 0.5,
-                                            }}
-                                        >
-                                            {note.body}
-                                        </Typography>
-                                    )}
-                                    {note.noteType === 'list' && listItems[note.recordID] && listItems[note.recordID].length > 0 && (
-                                        <Box sx={{ mb: 0.5 }}>
-                                            {listItems[note.recordID].slice(0, 2).map((item) => (
-                                                <Typography
-                                                    key={item.recordID}
-                                                    variant="body2"
-                                                    color="text.secondary"
-                                                    noWrap
-                                                    sx={{
-                                                        fontSize: '0.75rem',
-                                                        textDecoration: item.isCompleted ? 'line-through' : 'none',
-                                                        opacity: item.isCompleted ? 0.6 : 1,
-                                                    }}
-                                                >
-                                                    {item.isCompleted ? '☑' : '☐'} {item.title || 'Untitled'}
-                                                </Typography>
-                                            ))}
-                                        </Box>
-                                    )}
-                                    <Typography variant="caption" color="text.secondary" sx={{ mt: 'auto' }}>
-                                        {new Date(note.updatedAt).toLocaleDateString()}
-                                    </Typography>
-                                </Box>
-                            </Paper>
-                        </Grid>
-                    ))}
-                </Grid>
-            )}
-
-            {/* Archived notes in this project (collapsed) */}
-            {archivedProjectNotes.length > 0 && (
-                <>
-                    <Box
-                        onClick={() => setArchivedNotesExpanded(!archivedNotesExpanded)}
-                        sx={{
-                            display: 'flex',
-                            alignItems: 'center',
-                            cursor: 'pointer',
-                            mt: projectNotes.length > 0 ? 1 : 0,
-                            mb: 1,
-                            px: 1,
-                            py: 0.5,
-                            borderRadius: 1,
-                            '&:hover': { bgcolor: 'action.hover' },
-                        }}
-                    >
-                        {archivedNotesExpanded ? <ExpandLessIcon fontSize="small" /> : <ExpandMoreIcon fontSize="small" />}
-                        <Typography variant="body2" color="text.secondary" sx={{ ml: 0.5 }}>
-                            Archived ({archivedProjectNotes.length})
-                        </Typography>
+                {(projectTotalTasks.length > 0 || showSharing) && (
+                    <Box sx={{ minWidth: 0, pl: 2.5, borderLeft: 1, borderColor: 'divider' }}>
+                        {projectTotalTasks.length > 0 && (<>
+                            <Typography variant="subtitle2" color="text.secondary">Task progress</Typography>
+                            <Typography fontSize={26} letterSpacing="-0.035em" fontWeight={700} sx={{ my: 0.5, fontVariantNumeric: 'tabular-nums' }}>
+                                {completedTotal} of {projectTotalTasks.length}
+                            </Typography>
+                            <LinearProgress variant="determinate" value={completedTotal / projectTotalTasks.length * 100}
+                                aria-label="Project task completion"
+                                color={completedTotal === projectTotalTasks.length ? 'success' : 'primary'}
+                                sx={{ borderRadius: 1, height: 5 }} />
+                        </>)}
+                        {showSharing && <SharingDetails creatorID={project.creatorID} creatorLabel="Project owner" recipients={isCreator ? shares : undefined} />}
                     </Box>
-                    <Collapse in={archivedNotesExpanded}>
+                )}
+            </Box>
+            {desktop && <Box sx={{ mb: 2 }}>{searchField}</Box>}
+
+            <Box sx={desktop ? {
+                display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1.12fr)', gap: 2.5, alignItems: 'start',
+            } : { display: 'contents' }}>
+                <Box component={desktop ? 'section' : 'div'} aria-label={desktop ? 'Project notes' : undefined}
+                    sx={desktop ? { ...detailPanelSx, containerType: 'inline-size' } : { display: 'contents' }}>
+                    {/* Notes in this project */}
+                    <Box display="flex" alignItems="center" justifyContent="space-between">
+                        <Typography component={desktop ? "h2" : "h6"} variant="h6" gutterBottom>
+                            Notes
+                        </Typography>
+                        <Button
+                            size="small"
+                            startIcon={<AddIcon />}
+                            onClick={handleAddNote}
+                        >
+                            Add Note
+                        </Button>
+                    </Box>
+                    {projectNotes.length === 0 ? (
+                        <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+                            No notes in this project.
+                        </Typography>
+                    ) : (
                         <Grid container spacing={1.5} sx={{ mb: 2 }}>
-                            {archivedProjectNotes.map((note) => (
-                                <Grid size={6} key={note.recordID}>
+                            {projectNotes.map((note) => (
+                                <Grid size={desktop ? 12 : 6} key={note.recordID}
+                                    sx={desktop ? { '@container (min-width: 440px)': { width: 'calc((100% - 12px) / 2)' } } : undefined}>
                                     <Paper
                                         elevation={4}
                                         sx={{
+                                            ...projectNoteSurfaceSx,
+                                            borderColor: note.pinned ? 'primary.main' : 'divider',
                                             borderRadius: "12px",
                                             cursor: 'pointer',
                                             height: '100%',
-                                            opacity: 0.7,
                                         }}
                                         onClick={() => openChildNote(note.recordID)}
                                     >
                                         <Box sx={{ p: 1, py: 1.5, display: 'flex', flexDirection: 'column', height: '100%' }}>
                                             <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, mb: 0.5 }}>
+                                                {note.pinned && <PushPinIcon color="primary" sx={{ fontSize: 14 }} />}
                                                 {note.noteType === 'list'
                                                     ? <ChecklistIcon color="action" sx={{ fontSize: 14 }} />
                                                     : <NotesIcon color="action" sx={{ fontSize: 14 }} />
@@ -822,147 +804,144 @@ export default function ProjectDetailPage({ id: idProp, onBack }: ProjectDetailP
                                 </Grid>
                             ))}
                         </Grid>
-                    </Collapse>
-                </>
-            )}
-
-            {/* Tasks in this project */}
-            <Box display="flex" alignItems="center" justifyContent="space-between">
-                <Typography variant="h6" gutterBottom>
-                    Tasks
-                </Typography>
-                <Button
-                    size="small"
-                    startIcon={<AddIcon />}
-                    onClick={handleAddTask}
-                >
-                    Add Task
-                </Button>
-            </Box>
-            {projectTasks.length === 0 ? (
-                <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-                    No tasks in this project.
-                </Typography>
-            ) : (
-                <>
-                    {openProjectTasks.length > 0 && (
-                        <List disablePadding sx={{ mb: 1 }}>
-                            {openProjectTasks.map((task) => (
-                                <ListItem key={task.recordID} disablePadding divider>
-                                    <ListItemIcon sx={{ minWidth: 36, ml: 1 }}>
-                                        <IconButton
-                                            edge="start"
-                                            size="small"
-                                            onClick={() => handleCompleteTask(task.recordID)}
-                                            aria-label="Complete task"
-                                        >
-                                            <RadioButtonUncheckedIcon color="action" />
-                                        </IconButton>
-                                    </ListItemIcon>
-                                    <ListItemButton onClick={() => openChildTask(task.recordID)}>
-                                        <ListItemText
-                                            primary={task.title}
-                                            secondary={
-                                                (task.dueDate || task.isRecurring)
-                                                    ? (
-                                                        <Box component="span" sx={{ display: 'flex', gap: 1, flexWrap: 'wrap', mt: 0.5 }}>
-                                                            {task.dueDate && (() => {
-                                                                const { label, color } = formatDueDate(task.dueDate);
-                                                                return (
-                                                                    <Chip
-                                                                        label={label}
-                                                                        size="small"
-                                                                        variant="outlined"
-                                                                        color={color}
-                                                                        sx={{ height: 20, fontSize: '0.75rem' }}
-                                                                    />
-                                                                );
-                                                            })()}
-                                                            {task.isRecurring && (
-                                                                <Chip
-                                                                    icon={<RepeatIcon sx={{ fontSize: '0.85rem' }} />}
-                                                                    label="Recurring"
-                                                                    size="small"
-                                                                    variant="outlined"
-                                                                    color="secondary"
-                                                                    sx={{ height: 20, fontSize: '0.75rem' }}
-                                                                />
-                                                            )}
-                                                        </Box>
-                                                    )
-                                                    : undefined
-                                            }
-                                            secondaryTypographyProps={{ component: 'div' }}
-                                        />
-                                    </ListItemButton>
-                                </ListItem>
-                            ))}
-                        </List>
                     )}
 
-                    {completedProjectTasks.length > 0 && (
+                    {/* Archived notes in this project (collapsed) */}
+                    {archivedProjectNotes.length > 0 && (
                         <>
                             <Box
+                                onClick={() => setArchivedNotesExpanded(!archivedNotesExpanded)}
                                 sx={{
                                     display: 'flex',
                                     alignItems: 'center',
-                                    mt: openProjectTasks.length > 0 ? 1 : 0,
+                                    cursor: 'pointer',
+                                    mt: projectNotes.length > 0 ? 1 : 0,
                                     mb: 1,
                                     px: 1,
                                     py: 0.5,
                                     borderRadius: 1,
+                                    '&:hover': { bgcolor: 'action.hover' },
                                 }}
                             >
-                                <Box
-                                    onClick={() => setCompletedExpanded(!completedExpanded)}
-                                    sx={{
-                                        display: 'flex',
-                                        alignItems: 'center',
-                                        cursor: 'pointer',
-                                        flex: 1,
-                                        '&:hover': { opacity: 0.7 },
-                                    }}
-                                >
-                                    {completedExpanded ? <ExpandLessIcon fontSize="small" /> : <ExpandMoreIcon fontSize="small" />}
-                                    <Typography variant="body2" color="text.secondary" sx={{ ml: 0.5 }}>
-                                        Completed ({completedProjectTasks.length})
-                                    </Typography>
-                                </Box>
-                                <IconButton
-                                    size="small"
-                                    onClick={(e) => setCompletedMenuAnchor(e.currentTarget)}
-                                    aria-label="Completed tasks options"
-                                >
-                                    <MoreVertIcon fontSize="small" />
-                                </IconButton>
-                                <Menu
-                                    anchorEl={completedMenuAnchor}
-                                    open={Boolean(completedMenuAnchor)}
-                                    onClose={() => setCompletedMenuAnchor(null)}
-                                >
-                                    <MenuItem
-                                        onClick={() => {
-                                            setCompletedMenuAnchor(null);
-                                            setDeleteCompletedDialogOpen(true);
-                                        }}
-                                    >
-                                        <ListItemIcon><DeleteSweepIcon fontSize="small" color="error" /></ListItemIcon>
-                                        <ListItemText sx={{ color: 'error.main' }}>Delete all completed</ListItemText>
-                                    </MenuItem>
-                                </Menu>
+                                {archivedNotesExpanded ? <ExpandLessIcon fontSize="small" /> : <ExpandMoreIcon fontSize="small" />}
+                                <Typography variant="body2" color="text.secondary" sx={{ ml: 0.5 }}>
+                                    Archived ({archivedProjectNotes.length})
+                                </Typography>
                             </Box>
-                            <Collapse in={completedExpanded}>
-                                <List disablePadding sx={{ mb: 2 }}>
-                                    {completedProjectTasks.map((task) => (
+                            <Collapse in={archivedNotesExpanded}>
+                                <Grid container spacing={1.5} sx={{ mb: 2 }}>
+                                    {archivedProjectNotes.map((note) => (
+                                        <Grid size={desktop ? 12 : 6} key={note.recordID}
+                                            sx={desktop ? { '@container (min-width: 440px)': { width: 'calc((100% - 12px) / 2)' } } : undefined}>
+                                            <Paper
+                                                elevation={4}
+                                                sx={{
+                                                    ...projectNoteSurfaceSx,
+                                                    borderRadius: "12px",
+                                                    cursor: 'pointer',
+                                                    height: '100%',
+                                                    opacity: desktop ? 1 : 0.7,
+                                                }}
+                                                onClick={() => openChildNote(note.recordID)}
+                                            >
+                                                <Box sx={{ p: 1, py: 1.5, display: 'flex', flexDirection: 'column', height: '100%' }}>
+                                                    <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, mb: 0.5 }}>
+                                                        {note.noteType === 'list'
+                                                            ? <ChecklistIcon color="action" sx={{ fontSize: 14 }} />
+                                                            : <NotesIcon color="action" sx={{ fontSize: 14 }} />
+                                                        }
+                                                        <Typography
+                                                            variant="subtitle2"
+                                                            noWrap
+                                                            sx={{
+                                                                flex: 1,
+                                                                fontStyle: note.title ? 'normal' : 'italic',
+                                                                color: note.title ? 'text.primary' : 'text.secondary',
+                                                            }}
+                                                        >
+                                                            {note.title || 'Untitled'}
+                                                        </Typography>
+                                                    </Box>
+                                                    {note.noteType !== 'list' && note.body && (
+                                                        <Typography
+                                                            variant="body2"
+                                                            color="text.secondary"
+                                                            sx={{
+                                                                display: '-webkit-box',
+                                                                WebkitLineClamp: 2,
+                                                                WebkitBoxOrient: 'vertical',
+                                                                overflow: 'hidden',
+                                                                fontSize: '0.75rem',
+                                                                mb: 0.5,
+                                                            }}
+                                                        >
+                                                            {note.body}
+                                                        </Typography>
+                                                    )}
+                                                    {note.noteType === 'list' && listItems[note.recordID] && listItems[note.recordID].length > 0 && (
+                                                        <Box sx={{ mb: 0.5 }}>
+                                                            {listItems[note.recordID].slice(0, 2).map((item) => (
+                                                                <Typography
+                                                                    key={item.recordID}
+                                                                    variant="body2"
+                                                                    color="text.secondary"
+                                                                    noWrap
+                                                                    sx={{
+                                                                        fontSize: '0.75rem',
+                                                                        textDecoration: item.isCompleted ? 'line-through' : 'none',
+                                                                        opacity: item.isCompleted ? 0.6 : 1,
+                                                                    }}
+                                                                >
+                                                                    {item.isCompleted ? '☑' : '☐'} {item.title || 'Untitled'}
+                                                                </Typography>
+                                                            ))}
+                                                        </Box>
+                                                    )}
+                                                    <Typography variant="caption" color="text.secondary" sx={{ mt: 'auto' }}>
+                                                        {new Date(note.updatedAt).toLocaleDateString()}
+                                                    </Typography>
+                                                </Box>
+                                            </Paper>
+                                        </Grid>
+                                    ))}
+                                </Grid>
+                            </Collapse>
+                        </>
+                    )}
+                </Box>
+                <Box component={desktop ? 'section' : 'div'} aria-label={desktop ? 'Project tasks' : undefined}
+                    sx={desktop ? detailPanelSx : { display: 'contents' }}>
+                    {/* Tasks in this project */}
+                    <Box display="flex" alignItems="center" justifyContent="space-between">
+                        <Typography component={desktop ? "h2" : "h6"} variant="h6" gutterBottom>
+                            Tasks
+                        </Typography>
+                        <Button
+                            size="small"
+                            startIcon={<AddIcon />}
+                            onClick={handleAddTask}
+                        >
+                            Add Task
+                        </Button>
+                    </Box>
+                    {projectTasks.length === 0 ? (
+                        <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+                            No tasks in this project.
+                        </Typography>
+                    ) : (
+                        <>
+                            {openProjectTasks.length > 0 && (
+                                <List disablePadding sx={{ mb: 1 }}>
+                                    {openProjectTasks.map((task) => (
                                         <ListItem key={task.recordID} disablePadding divider>
                                             <ListItemIcon sx={{ minWidth: 36, ml: 1 }}>
                                                 <IconButton
                                                     edge="start"
                                                     size="small"
-                                                    onClick={() => reopenTask(task.recordID)}
-                                                    aria-label="Reopen task"
+                                                    onClick={() => handleCompleteTask(task.recordID)}
+                                                    aria-label="Complete task"
                                                 >
-                                                    <CheckCircleIcon color="success" />
+                                                    <RadioButtonUncheckedIcon color="action" />
                                                 </IconButton>
                                             </ListItemIcon>
                                             <ListItemButton onClick={() => openChildTask(task.recordID)}>
@@ -999,22 +978,130 @@ export default function ProjectDetailPage({ id: idProp, onBack }: ProjectDetailP
                                                             : undefined
                                                     }
                                                     secondaryTypographyProps={{ component: 'div' }}
-                                                    primaryTypographyProps={{
-                                                        sx: {
-                                                            textDecoration: 'line-through',
-                                                            color: 'text.secondary',
-                                                        },
-                                                    }}
                                                 />
                                             </ListItemButton>
                                         </ListItem>
                                     ))}
                                 </List>
-                            </Collapse>
+                            )}
+
+                            {completedProjectTasks.length > 0 && (
+                                <>
+                                    <Box
+                                        sx={{
+                                            display: 'flex',
+                                            alignItems: 'center',
+                                            mt: openProjectTasks.length > 0 ? 1 : 0,
+                                            mb: 1,
+                                            px: 1,
+                                            py: 0.5,
+                                            borderRadius: 1,
+                                        }}
+                                    >
+                                        <Box
+                                            onClick={() => setCompletedExpanded(!completedExpanded)}
+                                            sx={{
+                                                display: 'flex',
+                                                alignItems: 'center',
+                                                cursor: 'pointer',
+                                                flex: 1,
+                                                '&:hover': { opacity: 0.7 },
+                                            }}
+                                        >
+                                            {completedExpanded ? <ExpandLessIcon fontSize="small" /> : <ExpandMoreIcon fontSize="small" />}
+                                            <Typography variant="body2" color="text.secondary" sx={{ ml: 0.5 }}>
+                                                Completed ({completedProjectTasks.length})
+                                            </Typography>
+                                        </Box>
+                                        <IconButton
+                                            size="small"
+                                            onClick={(e) => setCompletedMenuAnchor(e.currentTarget)}
+                                            aria-label="Completed tasks options"
+                                        >
+                                            <MoreVertIcon fontSize="small" />
+                                        </IconButton>
+                                        <Menu
+                                            anchorEl={completedMenuAnchor}
+                                            open={Boolean(completedMenuAnchor)}
+                                            onClose={() => setCompletedMenuAnchor(null)}
+                                        >
+                                            <MenuItem
+                                                onClick={() => {
+                                                    setCompletedMenuAnchor(null);
+                                                    setDeleteCompletedDialogOpen(true);
+                                                }}
+                                            >
+                                                <ListItemIcon><DeleteSweepIcon fontSize="small" color="error" /></ListItemIcon>
+                                                <ListItemText sx={{ color: 'error.main' }}>Delete all completed</ListItemText>
+                                            </MenuItem>
+                                        </Menu>
+                                    </Box>
+                                    <Collapse in={completedExpanded}>
+                                        <List disablePadding sx={{ mb: 2 }}>
+                                            {completedProjectTasks.map((task) => (
+                                                <ListItem key={task.recordID} disablePadding divider>
+                                                    <ListItemIcon sx={{ minWidth: 36, ml: 1 }}>
+                                                        <IconButton
+                                                            edge="start"
+                                                            size="small"
+                                                            onClick={() => reopenTask(task.recordID)}
+                                                            aria-label="Reopen task"
+                                                        >
+                                                            <CheckCircleIcon color="success" />
+                                                        </IconButton>
+                                                    </ListItemIcon>
+                                                    <ListItemButton onClick={() => openChildTask(task.recordID)}>
+                                                        <ListItemText
+                                                            primary={task.title}
+                                                            secondary={
+                                                                (task.dueDate || task.isRecurring)
+                                                                    ? (
+                                                                        <Box component="span" sx={{ display: 'flex', gap: 1, flexWrap: 'wrap', mt: 0.5 }}>
+                                                                            {task.dueDate && (() => {
+                                                                                const { label, color } = formatDueDate(task.dueDate);
+                                                                                return (
+                                                                                    <Chip
+                                                                                        label={label}
+                                                                                        size="small"
+                                                                                        variant="outlined"
+                                                                                        color={color}
+                                                                                        sx={{ height: 20, fontSize: '0.75rem' }}
+                                                                                    />
+                                                                                );
+                                                                            })()}
+                                                                            {task.isRecurring && (
+                                                                                <Chip
+                                                                                    icon={<RepeatIcon sx={{ fontSize: '0.85rem' }} />}
+                                                                                    label="Recurring"
+                                                                                    size="small"
+                                                                                    variant="outlined"
+                                                                                    color="secondary"
+                                                                                    sx={{ height: 20, fontSize: '0.75rem' }}
+                                                                                />
+                                                                            )}
+                                                                        </Box>
+                                                                    )
+                                                                    : undefined
+                                                            }
+                                                            secondaryTypographyProps={{ component: 'div' }}
+                                                            primaryTypographyProps={{
+                                                                sx: {
+                                                                    textDecoration: 'line-through',
+                                                                    color: 'text.secondary',
+                                                                },
+                                                            }}
+                                                        />
+                                                    </ListItemButton>
+                                                </ListItem>
+                                            ))}
+                                        </List>
+                                    </Collapse>
+                                </>
+                            )}
                         </>
                     )}
-                </>
-            )}
+                </Box>
+            </Box>
 
             {/* Share dialog (creator only) */}
             {isCreator && (
@@ -1207,19 +1294,13 @@ export default function ProjectDetailPage({ id: idProp, onBack }: ProjectDetailP
                 </DialogActions>
             </Dialog>
 
-            {/* Note/Task opened from within this project — shown in a dialog so the
-                user stays on the project page. The embedded detail has its own
-                back button (wired to closeChild) for dismissing it. */}
+            {/* The mobile child viewer keeps the project in place behind its full-screen dialog. */}
             <Dialog
-                open={openChild != null}
+                open={openChild != null && !showChildInPage}
                 onClose={closeChild}
-                fullScreen={fullScreenDialog}
-                maxWidth="md"
-                fullWidth
+                fullScreen
                 PaperProps={{
                     sx: {
-                        minHeight: fullScreenDialog ? undefined : '80vh',
-                        // Match the app's normal note background (see App.tsx).
                         backgroundImage: theme.palette.mode === 'dark'
                             ? 'linear-gradient(to bottom right, #161616, #252525)'
                             : 'linear-gradient(to bottom right, #eee, #fff)',
@@ -1227,16 +1308,20 @@ export default function ProjectDetailPage({ id: idProp, onBack }: ProjectDetailP
                     },
                 }}
             >
-                <Box sx={{ p: 2 }}>
-                    {openChild?.type === 'note' && (
-                        <NoteDetailPage key={openChild.id} id={openChild.id} onBack={closeChild} />
-                    )}
-                    {openChild?.type === 'task' && (
-                        <TaskDetailPage key={openChild.id} id={openChild.id} onBack={closeChild} />
-                    )}
-                </Box>
+                <Box sx={{ p: 2 }}>{!showChildInPage && childDetail}</Box>
             </Dialog>
 
         </Box>
+    );
+
+    return (
+        <>
+            {projectContent}
+            {showChildInPage && (
+                <Box component="section" aria-label={openChild?.type === 'note' ? 'Note details' : 'Task details'}>
+                    {childDetail}
+                </Box>
+            )}
+        </>
     );
 }
