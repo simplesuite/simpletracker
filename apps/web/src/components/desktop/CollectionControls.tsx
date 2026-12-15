@@ -76,7 +76,7 @@ export function DesktopEmptyState({ icon, title, description, flat = false }: {
                 width: 44, height: 44, display: 'grid', placeItems: 'center', borderRadius: '12px',
                 bgcolor: 'action.selected', color: 'text.secondary', mb: 0.5,
             }}>{icon}</Box>
-            <Typography component="h2" variant="subtitle1" fontWeight={700}>{title}</Typography>
+            <Typography component="h2" variant="subtitle1" sx={{ fontWeight: 700 }}>{title}</Typography>
             {description && <Typography variant="body2" color="text.secondary">{description}</Typography>}
         </Box>
     );

@@ -149,7 +149,7 @@ export default function ProjectsPage() {
         action={<CreateButton label="New project" onClick={handleCreateProject} disabled={atProjectLimit} />}
       />
       {!pageReady && (
-        <Box display="flex" justifyContent="center" sx={{ mt: 4 }}>
+        <Box sx={{ display: "flex", justifyContent: "center", mt: 4 }}>
           <CircularProgress />
         </Box>
       )}
@@ -331,7 +331,7 @@ export default function ProjectsPage() {
                         mt: 'auto', px: 2, py: 1.5, bgcolor: 'background.default', borderTop: 1, borderColor: 'divider',
                       }}>
                         <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 1, flexWrap: 'wrap' }}>
-                          <Typography variant="caption" color="text.secondary" fontWeight={600}>
+                          <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 600 }}>
                             {taskCount > 0 ? `${completedTaskCount} of ${taskCount} tasks complete` : 'No tasks'}
                           </Typography>
                           <Typography variant="caption" color="text.secondary">
@@ -344,7 +344,7 @@ export default function ProjectsPage() {
                             aria-label="Task completion" sx={{ mt: 1, height: 5, borderRadius: 1 }} />
                         )}
                         {overdueTaskCount > 0 && (
-                          <Typography variant="caption" color="error" fontWeight={700} sx={{ display: 'block', mt: 0.75 }}>
+                          <Typography variant="caption" color="error" sx={{ fontWeight: 700, display: 'block', mt: 0.75 }}>
                             {overdueTaskCount} overdue
                           </Typography>
                         )}

@@ -548,8 +548,8 @@ export default function ProjectDetailPage({ id: idProp, onBack }: ProjectDetailP
     const projectContent = (
         <Box hidden={showChildInPage} sx={{ maxWidth: embedded ? '100%' : 600, mx: 'auto', width: '100%' }}>
             {/* Header with back button and menu */}
-            <Box display="flex" alignItems={desktop ? "center" : "flex-start"} justifyContent="space-between"
-                sx={{ mb: desktop ? 2 : 1, gap: desktop ? 1 : 0, flexWrap: desktop ? "wrap" : undefined }}>
+            <Box
+                sx={{ display: "flex", alignItems: desktop ? "center" : "flex-start", justifyContent: "space-between", mb: desktop ? 2 : 1, gap: desktop ? 1 : 0, flexWrap: desktop ? "wrap" : undefined }}>
                 <DetailBackButton desktop={desktop} label="Back to projects" onClick={handleBack} />
                 {/* Shared indicator avatars */}
                 {!desktop && !isCreator && (
@@ -652,7 +652,7 @@ export default function ProjectDetailPage({ id: idProp, onBack }: ProjectDetailP
                                 onBlur={handleNameBlur}
                                 error={!!nameError}
                                 helperText={nameError}
-                                inputProps={{ maxLength: 100 }}
+                                slotProps={{ htmlInput: { maxLength: 100 } }}
                                 sx={{ mb: 2 }}
                             />
                             <TextField
@@ -690,7 +690,7 @@ export default function ProjectDetailPage({ id: idProp, onBack }: ProjectDetailP
                     <Box sx={{ minWidth: 0, pl: 2.5, borderLeft: 1, borderColor: 'divider' }}>
                         {projectTotalTasks.length > 0 && (<>
                             <Typography variant="subtitle2" color="text.secondary">Task progress</Typography>
-                            <Typography fontSize={26} letterSpacing="-0.035em" fontWeight={700} sx={{ my: 0.5, fontVariantNumeric: 'tabular-nums' }}>
+                            <Typography sx={{ fontSize: 26, letterSpacing: "-0.035em", fontWeight: 700, my: 0.5, fontVariantNumeric: 'tabular-nums' }}>
                                 {completedTotal} of {projectTotalTasks.length}
                             </Typography>
                             <LinearProgress variant="determinate" value={completedTotal / projectTotalTasks.length * 100}
@@ -710,7 +710,7 @@ export default function ProjectDetailPage({ id: idProp, onBack }: ProjectDetailP
                 <Box component={desktop ? 'section' : 'div'} aria-label={desktop ? 'Project notes' : undefined}
                     sx={desktop ? { ...detailPanelSx, containerType: 'inline-size' } : { display: 'contents' }}>
                     {/* Notes in this project */}
-                    <Box display="flex" alignItems="center" justifyContent="space-between">
+                    <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
                         <Typography component={desktop ? "h2" : "h6"} variant="h6" gutterBottom>
                             Notes
                         </Typography>
@@ -912,7 +912,7 @@ export default function ProjectDetailPage({ id: idProp, onBack }: ProjectDetailP
                 <Box component={desktop ? 'section' : 'div'} aria-label={desktop ? 'Project tasks' : undefined}
                     sx={desktop ? detailPanelSx : { display: 'contents' }}>
                     {/* Tasks in this project */}
-                    <Box display="flex" alignItems="center" justifyContent="space-between">
+                    <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
                         <Typography component={desktop ? "h2" : "h6"} variant="h6" gutterBottom>
                             Tasks
                         </Typography>
@@ -977,7 +977,7 @@ export default function ProjectDetailPage({ id: idProp, onBack }: ProjectDetailP
                                                             )
                                                             : undefined
                                                     }
-                                                    secondaryTypographyProps={{ component: 'div' }}
+                                                    slotProps={{ secondary: { component: 'div' } }}
                                                 />
                                             </ListItemButton>
                                         </ListItem>
@@ -1083,11 +1083,13 @@ export default function ProjectDetailPage({ id: idProp, onBack }: ProjectDetailP
                                                                     )
                                                                     : undefined
                                                             }
-                                                            secondaryTypographyProps={{ component: 'div' }}
-                                                            primaryTypographyProps={{
-                                                                sx: {
-                                                                    textDecoration: 'line-through',
-                                                                    color: 'text.secondary',
+                                                            slotProps={{
+                                                                secondary: { component: 'div' },
+                                                                primary: {
+                                                                    sx: {
+                                                                        textDecoration: 'line-through',
+                                                                        color: 'text.secondary',
+                                                                    },
                                                                 },
                                                             }}
                                                         />
@@ -1299,12 +1301,14 @@ export default function ProjectDetailPage({ id: idProp, onBack }: ProjectDetailP
                 open={openChild != null && !showChildInPage}
                 onClose={closeChild}
                 fullScreen
-                PaperProps={{
-                    sx: {
-                        backgroundImage: theme.palette.mode === 'dark'
-                            ? 'linear-gradient(to bottom right, #161616, #252525)'
-                            : 'linear-gradient(to bottom right, #eee, #fff)',
-                        bgcolor: theme.palette.mode === 'dark' ? '#171717' : 'grey.100',
+                slotProps={{
+                    paper: {
+                        sx: {
+                            backgroundImage: theme.palette.mode === 'dark'
+                                ? 'linear-gradient(to bottom right, #161616, #252525)'
+                                : 'linear-gradient(to bottom right, #eee, #fff)',
+                            bgcolor: theme.palette.mode === 'dark' ? '#171717' : 'grey.100',
+                        },
                     },
                 }}
             >

@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import type { AlertColor } from "@mui/material/Alert";
 import { createTheme, type Theme } from "@mui/material/styles";
 import { darkTokens, lightTokens, type UiThemeTokens } from "@simpletracker/ui/theme";
 import { getSupabaseStorageKey } from "../lib/supabase";
@@ -149,8 +150,8 @@ interface GlobalState {
     setThemeAtom: (val: string | null) => void;
     snackBarText: string;
     setSnackBarText: (val: string) => void;
-    snackBarSeverity: string;
-    setSnackBarSeverity: (val: string) => void;
+    snackBarSeverity: AlertColor;
+    setSnackBarSeverity: (val: AlertColor) => void;
     snackBarOpen: boolean;
     setSnackBarOpen: (val: boolean) => void;
     snackBarAction: (() => void) | null;

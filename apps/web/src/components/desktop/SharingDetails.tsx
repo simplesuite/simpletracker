@@ -34,7 +34,7 @@ function SharingPerson({ id, name, email, resolve = false }: {
     const address = email || currentProfile?.email;
 
     return (
-        <Stack direction="row" alignItems="center" spacing={1}>
+        <Stack direction="row" sx={{ alignItems: "center" }} spacing={1}>
             <UserAvatar user={{ recordID: id, fullName: fullName || null }}
                 sx={{ width: 26, height: 26, fontSize: 11, flexShrink: 0 }} />
             <Box sx={{ minWidth: 0, overflowWrap: 'anywhere' }}>
@@ -71,7 +71,7 @@ export default function SharingDetails({ creatorID, creatorLabel = 'Created by',
     return (
         <Stack component="section" aria-label="Sharing" spacing={1.25}
             sx={{ pt: 1.75, mt: 1.75, borderTop: 1, borderColor: 'divider' }}>
-            <Typography component="h2" variant="subtitle2" fontWeight={700} sx={{ display: 'flex', alignItems: 'center', gap: 0.75 }}>
+            <Typography component="h2" variant="subtitle2" sx={{ fontWeight: 700, display: 'flex', alignItems: 'center', gap: 0.75 }}>
                 <GroupsOutlinedIcon fontSize="small" />Sharing
             </Typography>
             {sharedWithYou && (

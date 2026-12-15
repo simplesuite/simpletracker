@@ -528,7 +528,7 @@ export default function NotesPage() {
               onClick={() => setSelectedProjectIDs(new Set())}
               sx={{ borderRadius: '8px', minHeight: 38, gap: 1, px: 1.25 }}
             >
-              <Typography variant="body2" fontWeight={600}>All projects</Typography>
+              <Typography variant="body2" sx={{ fontWeight: 600 }}>All projects</Typography>
             </ListItemButton>
             {sortedProjects.map(project => {
               const selected = selectedProjectIDs.has(project.recordID);

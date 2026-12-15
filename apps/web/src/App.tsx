@@ -179,7 +179,7 @@ export default function App() {
   // own chrome), in addition to the existing full-screen detail-page behavior.
   const hideToolbar = isDetailPage || isPwa;
 
-  const snackClose = (event?: React.SyntheticEvent | Event, reason?: string) => {
+  const snackClose = (_event?: React.SyntheticEvent | Event | null, reason?: string) => {
     if (reason === 'clickaway') { return }
     setSnackOpen(false);
     setSnackAction(null);
@@ -202,7 +202,6 @@ export default function App() {
           {!isDetailPage && <FloatingTabBar />}
         </Box>}
         <Snackbar open={snackOpen} autoHideDuration={snackAction ? 5000 : 2000} onClose={snackClose} sx={{ mb: desktop ? 0 : 11 }}>
-          {/*@ts-ignore*/}
           <Alert onClose={snackClose} severity={snackSev} sx={{ width: '100%' }} action={snackAction && (
             <Button color="inherit" size="small" onClick={() => { snackAction(); snackClose(); }}>
               Undo

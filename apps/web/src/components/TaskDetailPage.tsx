@@ -649,7 +649,7 @@ export default function TaskDetailPage({ id: idProp, onBack, backLabel = 'Back' 
         autoFocus={task.title.trim().length === 0}
         error={!!titleError}
         helperText={titleError || undefined}
-        inputProps={desktop ? { 'aria-label': 'Task title' } : undefined}
+        slotProps={{ htmlInput: desktop ? { 'aria-label': 'Task title' } : undefined }}
         sx={{
           mt: desktop ? 0 : 2,
           mb: desktop ? 2.5 : 1,
@@ -778,7 +778,8 @@ export default function TaskDetailPage({ id: idProp, onBack, backLabel = 'Back' 
           </ToggleButton>
 
           {isRecurring && (
-            <Grid container spacing={2} alignItems="center" sx={{
+            <Grid container spacing={2} sx={{
+              alignItems: "center",
               mt: 1,
               '@container (max-width: 500px)': { '& > .MuiGrid-root': { width: '100%' } },
             }}>
@@ -856,8 +857,8 @@ export default function TaskDetailPage({ id: idProp, onBack, backLabel = 'Back' 
   const subtaskList = (
     <>
       {/* Subtasks section */}
-      <Box display="flex" alignItems="center" justifyContent="space-between">
-        <Box display="flex" alignItems="baseline" gap={1}>
+      <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+        <Box sx={{ display: "flex", alignItems: "baseline", gap: 1 }}>
           <Typography component={desktop ? "h2" : "h6"} variant="h6">Subtasks</Typography>
           <Typography variant="caption" color="textSecondary">
             ({taskSubtasks.filter((st) => st.isCompleted).length}/{taskSubtasks.length})
@@ -919,7 +920,7 @@ export default function TaskDetailPage({ id: idProp, onBack, backLabel = 'Back' 
                 }
               }}
               disabled={isShared && !isOnline}
-              inputProps={{ maxLength: 255 }}
+              slotProps={{ htmlInput: { maxLength: 255 } }}
               sx={{
                 flex: 1,
                 minWidth: 0,
@@ -967,10 +968,7 @@ export default function TaskDetailPage({ id: idProp, onBack, backLabel = 'Back' 
       }}>
         {/* Header with back button and menu */}
         <Box
-          display="flex"
-          alignItems={desktop ? "center" : "flex-start"}
-          justifyContent="space-between"
-          sx={{ mb: desktop ? 2 : 1, gap: desktop ? 1 : 0 }}
+          sx={{ display: "flex", alignItems: desktop ? "center" : "flex-start", justifyContent: "space-between", mb: desktop ? 2 : 1, gap: desktop ? 1 : 0 }}
         >
           <DetailBackButton desktop={desktop} onClick={handleBack} label={desktop && backLabel === "Back" ? "Back to tasks" : backLabel} />
           {desktop ? completionButton : projectField}
@@ -1043,7 +1041,7 @@ export default function TaskDetailPage({ id: idProp, onBack, backLabel = 'Back' 
             <Box component="aside" aria-label="Task schedule" sx={{
               minWidth: 0, pl: 2.5, borderLeft: 1, borderColor: "divider", containerType: "inline-size",
             }}>
-              <Typography component="h2" variant="h6" fontWeight={700} sx={{ mb: 2 }}>Schedule</Typography>
+              <Typography component="h2" variant="h6" sx={{ fontWeight: 700, mb: 2 }}>Schedule</Typography>
               <Box sx={{ mb: 2 }}>{projectField}</Box>
               {scheduleFields}
               <SharingDetails creatorID={task.creatorID} projectID={projectID} />

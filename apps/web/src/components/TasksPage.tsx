@@ -1,4 +1,4 @@
-import ErrorOutlineIcon from '@mui/icons-material/ErrorOutline';
+import ErrorOutlineIcon from '@mui/icons-material/ErrorOutlineOutlined';
 import TodayOutlinedIcon from '@mui/icons-material/TodayOutlined';
 import TaskAltIcon from '@mui/icons-material/TaskAlt';
 import { collectionSx, CreateButton, DesktopEmptyState, DesktopCollectionBar, desktopSearchSx } from './desktop/CollectionControls';
@@ -545,7 +545,7 @@ export default function TasksPage() {
                                                                         )}
                                                                     </Box>
                                                                 }
-                                                                secondaryTypographyProps={{ component: 'div' }}
+                                                                slotProps={{ secondary: { component: 'div' } }}
                                                             />
                                                         </ListItemButton>
                                                     </ListItem>
@@ -632,7 +632,7 @@ export default function TasksPage() {
                                                                         )}
                                                                     </Box>
                                                                 }
-                                                                secondaryTypographyProps={{ component: 'div' }}
+                                                                slotProps={{ secondary: { component: 'div' } }}
                                                             />
                                                         </ListItemButton>
                                                     </ListItem>
@@ -719,7 +719,7 @@ export default function TasksPage() {
                                                                         )}
                                                                     </Box>
                                                                 }
-                                                                secondaryTypographyProps={{ component: 'div' }}
+                                                                slotProps={{ secondary: { component: 'div' } }}
                                                             />
                                                         </ListItemButton>
                                                     </ListItem>
@@ -806,7 +806,7 @@ export default function TasksPage() {
                                                                         )}
                                                                     </Box>
                                                                 }
-                                                                secondaryTypographyProps={{ component: 'div' }}
+                                                                slotProps={{ secondary: { component: 'div' } }}
                                                             />
                                                         </ListItemButton>
                                                     </ListItem>
@@ -896,7 +896,7 @@ export default function TasksPage() {
                                                                         )}
                                                                     </Box>
                                                                 }
-                                                                secondaryTypographyProps={{ component: 'div' }}
+                                                                slotProps={{ secondary: { component: 'div' } }}
                                                             />
                                                         </ListItemButton>
                                                     </ListItem>
@@ -979,7 +979,7 @@ export default function TasksPage() {
                                                                         )}
                                                                     </Box>
                                                                 }
-                                                                secondaryTypographyProps={{ component: 'div' }}
+                                                                slotProps={{ secondary: { component: 'div' } }}
                                                             />
                                                         </ListItemButton>
                                                     </ListItem>
@@ -1122,11 +1122,13 @@ export default function TasksPage() {
                                                                         )}
                                                                     </Box>
                                                                 }
-                                                                secondaryTypographyProps={{ component: 'div' }}
-                                                                primaryTypographyProps={{
-                                                                    sx: {
-                                                                        textDecoration: 'line-through',
-                                                                        color: 'text.secondary',
+                                                                slotProps={{
+                                                                    secondary: { component: 'div' },
+                                                                    primary: {
+                                                                        sx: {
+                                                                            textDecoration: 'line-through',
+                                                                            color: 'text.secondary',
+                                                                        },
                                                                     },
                                                                 }}
                                                             />

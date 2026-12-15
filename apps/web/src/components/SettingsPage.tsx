@@ -284,7 +284,7 @@ export default function SettingsPage() {
     React.useEffect(() => { window.scrollTo(0, 0); }, []);
 
     if (entitlementLoading) {
-        return <Box display="flex" justifyContent="center" alignItems="center" sx={{ mt: 8 }}><CircularProgress /></Box>;
+        return <Box sx={{ display: "flex", justifyContent: "center", alignItems: "center", mt: 8 }}><CircularProgress /></Box>;
     }
 
     const subscriptionLabel = subscriptionState === 'active' ? 'Pro'
@@ -297,8 +297,9 @@ export default function SettingsPage() {
 
     return (
         <>
-            <Box display="flex" flexDirection="column" alignItems="center" sx={{ pb: 4 }}>
-                <Stack spacing={2.5} alignItems="stretch" sx={{
+            <Box sx={{ display: "flex", flexDirection: "column", alignItems: "center", pb: 4 }}>
+                <Stack spacing={2.5} sx={{
+                    alignItems: "stretch",
                     maxWidth: 560, width: '100%',
                     [desktopQuery]: {
                         maxWidth: 1040, display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', alignItems: 'stretch',

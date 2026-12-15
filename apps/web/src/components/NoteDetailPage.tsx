@@ -111,7 +111,7 @@ function ListItemTextField({ value, onSave, onEnter, autoFocus }: { value: strin
                     onEnter();
                 }
             }}
-            inputProps={{ maxLength: 255 }}
+            slotProps={{ htmlInput: { maxLength: 255 } }}
             sx={{ '& .MuiInput-input': { py: 0.5 } }}
         />
     );
@@ -754,7 +754,7 @@ export default function NoteDetailPage({ id: idProp, onBack, backLabel = 'Back t
 
     if (loading) {
         return (
-            <Box display="flex" justifyContent="center" alignItems="center" minHeight="40vh">
+            <Box sx={{ display: "flex", justifyContent: "center", alignItems: "center", minHeight: "40vh" }}>
                 <CircularProgress />
             </Box>
         );
@@ -804,8 +804,7 @@ export default function NoteDetailPage({ id: idProp, onBack, backLabel = 'Back t
             pb: { xs: '80svh', md: 0 },
         }}>
             {/* Header with back button and menu */}
-            <Box display="flex" alignItems={desktop ? 'center' : 'flex-start'}
-                justifyContent="space-between" sx={{ mb: 2, gap: desktop ? 1 : 0 }}>
+            <Box sx={{ display: "flex", alignItems: desktop ? 'center' : 'flex-start', justifyContent: "space-between", mb: 2, gap: desktop ? 1 : 0 }}>
                 <DetailBackButton desktop={desktop} label={backLabel} onClick={handleBack} />
                 {/* Shared indicator avatars */}
                 {!desktop && isShared && !isCreator && (
@@ -896,7 +895,7 @@ export default function NoteDetailPage({ id: idProp, onBack, backLabel = 'Back t
                         error={!!titleError}
                         helperText={titleError || (!desktop ? createdDate : undefined)}
                         disabled={!!offlineMessage && isShared}
-                        inputProps={{ maxLength: 255, 'aria-label': desktop ? 'Note title' : undefined }}
+                        slotProps={{ htmlInput: { maxLength: 255, 'aria-label': desktop ? 'Note title' : undefined } }}
                         sx={desktop ? {
                             mb: 2, '& .MuiInput-input': { fontSize: 'clamp(1.85rem, 3vw, 2.5rem)', fontWeight: 700, letterSpacing: '-0.035em' },
                             '& .MuiInput-underline:before': { borderBottomColor: 'divider' },
@@ -1118,7 +1117,7 @@ export default function NoteDetailPage({ id: idProp, onBack, backLabel = 'Back t
 
                 {desktop && (
                     <Box component="aside" aria-label="Note properties" sx={detailPanelSx}>
-                        <Typography component="h2" variant="subtitle1" fontWeight={700} sx={{ mb: 2 }}>
+                        <Typography component="h2" variant="subtitle1" sx={{ fontWeight: 700, mb: 2 }}>
                             Note properties
                         </Typography>
                         {projectField}

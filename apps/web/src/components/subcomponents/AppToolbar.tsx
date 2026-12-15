@@ -123,8 +123,8 @@ export default function AppToolbar({ desktop = false }: { desktop?: boolean }) {
                         sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.75, whiteSpace: 'nowrap' }}>
                         <Box component="img" src={logo} alt="" sx={{ width: 30, height: 30, objectFit: 'contain' }} />
                         <Typography component="span" variant="h6" sx={{ fontWeight: 300 }}>
-                            simple<Typography component="span" variant="inherit" fontWeight={700}
-                                sx={{ color: theme => theme.palette.primary[theme.palette.mode === 'dark' ? 'light' : 'dark'] }}>
+                            simple<Typography component="span" variant="inherit"
+                                sx={{ fontWeight: 700, color: theme => theme.palette.primary[theme.palette.mode === 'dark' ? 'light' : 'dark'] }}>
                                 Tracker
                             </Typography>
                         </Typography>

@@ -56,7 +56,7 @@ export default function DesktopWorkspace({ children }: { children: ReactNode }) 
                                                 <ListItemIcon sx={{ minWidth: 34, color: 'inherit' }}>
                                                     <Icon fontSize="small" />
                                                 </ListItemIcon>
-                                                <Typography variant="body2" fontWeight={active ? 700 : 500}>{title}</Typography>
+                                                <Typography variant="body2" sx={{ fontWeight: active ? 700 : 500 }}>{title}</Typography>
                                             </ListItemButton>
                                         </ListItem>
                                     );
@@ -69,7 +69,7 @@ export default function DesktopWorkspace({ children }: { children: ReactNode }) 
                                 px: 1.5, pt: 1.5, borderTop: 1, borderColor: 'divider',
                             }}>
                                 <UserAvatar user={user} sx={{ width: 32, height: 32, fontSize: 12, flexShrink: 0 }} />
-                                <Typography variant="body2" fontWeight={600} noWrap title={name}>{name || 'User'}</Typography>
+                                <Typography variant="body2" sx={{ fontWeight: 600 }} noWrap title={name}>{name || 'User'}</Typography>
                             </Box>
                         )}
                     </Box>
