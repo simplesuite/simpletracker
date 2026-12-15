@@ -19,7 +19,7 @@ import StarIcon from '@mui/icons-material/Star';
 import ManageAccountsIcon from '@mui/icons-material/ManageAccounts';
 import Chip from '@mui/material/Chip';
 import { supabase, getSupabaseStorageKey } from "../lib/supabase";
-import { clearLocalData } from '@simpletracker/core';
+import { clearLocalData, toCsv } from '@simpletracker/core';
 import { redirectToCheckout, redirectToBillingPortal, useEntitlement } from "../lib/checkout";
 import ContentCopyIcon from '@mui/icons-material/ContentCopy';
 import QrCodeIcon from '@mui/icons-material/QrCode';
@@ -44,7 +44,6 @@ import { pushSupported, subscribeToPush, unsubscribeFromPush } from '../lib/push
 import { useNoteStore } from '@simpletracker/core';
 import { useTaskStore } from '@simpletracker/core';
 import { useProjectStore } from '@simpletracker/core';
-import { CSVLink } from 'react-csv';
 import IosShareIcon from '@mui/icons-material/IosShare';
 import Divider from '@mui/material/Divider';
 import ConnectionCard from './subcomponents/ConnectionCard';
@@ -69,6 +68,20 @@ const settingsActionRowsSx = {
         '&& > .MuiButton-root + .MuiButton-root': { borderTop: 1, borderColor: 'divider' },
     },
 };
+
+function downloadCsv(filename: string, rows: Array<Record<string, unknown>>) {
+    const url = URL.createObjectURL(new Blob([toCsv(rows)], { type: 'text/csv;charset=utf-8' }));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = filename;
+    document.body.appendChild(link);
+    try {
+        link.click();
+    } finally {
+        link.remove();
+        window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    }
+}
 
 export default function SettingsPage() {
     const offline = useIsOffline();
@@ -491,7 +504,7 @@ export default function SettingsPage() {
                             <Stack direction={bigger ? "row" : "column"} spacing={1.5} sx={settingsActionRowsSx}>
                                 <Button
                                     color='secondary'
-                                    component={CSVLink} data={notesCSVData} filename="simpletracker-notes.csv" target="_blank"
+                                    onClick={() => downloadCsv("simpletracker-notes.csv", notesCSVData)}
                                     variant="outlined" startIcon={<DownloadIcon />}
                                     sx={{ textDecoration: 'none', textTransform: 'none', borderRadius: 2 }}
                                 >
@@ -499,7 +512,7 @@ export default function SettingsPage() {
                                 </Button>
                                 <Button
                                     color='secondary'
-                                    component={CSVLink} data={tasksCSVData} filename="simpletracker-tasks.csv" target="_blank"
+                                    onClick={() => downloadCsv("simpletracker-tasks.csv", tasksCSVData)}
                                     variant="outlined" startIcon={<DownloadIcon />}
                                     sx={{ textDecoration: 'none', textTransform: 'none', borderRadius: 2 }}
                                 >
@@ -507,7 +520,7 @@ export default function SettingsPage() {
                                 </Button>
                                 <Button
                                     color='secondary'
-                                    component={CSVLink} data={projectsCSVData} filename="simpletracker-projects.csv" target="_blank"
+                                    onClick={() => downloadCsv("simpletracker-projects.csv", projectsCSVData)}
                                     variant="outlined" startIcon={<DownloadIcon />}
                                     sx={{ textDecoration: 'none', textTransform: 'none', borderRadius: 2 }}
                                 >

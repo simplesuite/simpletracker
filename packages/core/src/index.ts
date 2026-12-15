@@ -31,6 +31,7 @@ export * from './lib/validation';
 export * from './lib/recurrence';
 export * from './lib/networkUtils';
 export * from './lib/sharing';
+export { toCsv } from './lib/csv';
 export { ensureSession } from './lib/ensureSession';
 
 // Legend-State sync layer
