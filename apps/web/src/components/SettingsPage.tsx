@@ -1,4 +1,5 @@
 import React from 'react';
+import { desktopQuery } from '../lib/useDesktopLayout';
 import { Switch, alpha } from "@mui/material";
 import { useGlobalStore, dialogPaperStyles } from "../store/globalStore";
 import { useModalStore } from "../store/modalStore";
@@ -18,7 +19,7 @@ import StarIcon from '@mui/icons-material/Star';
 import ManageAccountsIcon from '@mui/icons-material/ManageAccounts';
 import Chip from '@mui/material/Chip';
 import { supabase, getSupabaseStorageKey } from "../lib/supabase";
-import { clearLocalData } from '@simpletracker/core';
+import { clearLocalData, toCsv } from '@simpletracker/core';
 import { redirectToCheckout, redirectToBillingPortal, useEntitlement } from "../lib/checkout";
 import ContentCopyIcon from '@mui/icons-material/ContentCopy';
 import QrCodeIcon from '@mui/icons-material/QrCode';
@@ -37,23 +38,49 @@ import IconButton from "@mui/material/IconButton";
 import DialogActions from '@mui/material/DialogActions';
 import Alert from '@mui/material/Alert';
 import CircularProgress from '@mui/material/CircularProgress';
-import Avatar from '@mui/material/Avatar';
 import { useNotificationStore } from '../store/notificationStore';
 import { notificationsSupported, requestNotificationPermission } from '../lib/notifications';
 import { pushSupported, subscribeToPush, unsubscribeFromPush } from '../lib/pushSubscription';
 import { useNoteStore } from '@simpletracker/core';
 import { useTaskStore } from '@simpletracker/core';
 import { useProjectStore } from '@simpletracker/core';
-import { CSVLink } from 'react-csv';
 import IosShareIcon from '@mui/icons-material/IosShare';
 import Divider from '@mui/material/Divider';
 import ConnectionCard from './subcomponents/ConnectionCard';
+import UserAvatar from './subcomponents/UserAvatar';
 
-function getInitials(name: string | null): string {
-    if (!name) return '?';
-    const parts = name.trim().split(/\s+/);
-    if (parts.length >= 2) return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
-    return parts[0][0]?.toUpperCase() || '?';
+const settingsContentSx = {
+    display: 'contents',
+    [desktopQuery]: { display: 'block', minWidth: 0 },
+};
+
+const settingsActionRowsSx = {
+    [desktopQuery]: {
+        flexDirection: 'column',
+        '&& > .MuiButton-root': {
+            m: 0, minHeight: 44, px: 1, py: 1, justifyContent: 'flex-start', textAlign: 'left',
+            width: '100%', border: 0, borderRadius: 0,
+            '&:not(.Mui-disabled)': { color: 'text.primary' },
+            '& .MuiButton-startIcon': { color: 'text.secondary' },
+            '&:hover': { bgcolor: 'action.hover' },
+            '&.Mui-focusVisible': { outline: '2px solid', outlineColor: 'primary.main', outlineOffset: -2 },
+        },
+        '&& > .MuiButton-root + .MuiButton-root': { borderTop: 1, borderColor: 'divider' },
+    },
+};
+
+function downloadCsv(filename: string, rows: Array<Record<string, unknown>>) {
+    const url = URL.createObjectURL(new Blob([toCsv(rows)], { type: 'text/csv;charset=utf-8' }));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = filename;
+    document.body.appendChild(link);
+    try {
+        link.click();
+    } finally {
+        link.remove();
+        window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    }
 }
 
 export default function SettingsPage() {
@@ -257,7 +284,7 @@ export default function SettingsPage() {
     React.useEffect(() => { window.scrollTo(0, 0); }, []);
 
     if (entitlementLoading) {
-        return <Box display="flex" justifyContent="center" alignItems="center" sx={{ mt: 8 }}><CircularProgress /></Box>;
+        return <Box sx={{ display: "flex", justifyContent: "center", alignItems: "center", mt: 8 }}><CircularProgress /></Box>;
     }
 
     const subscriptionLabel = subscriptionState === 'active' ? 'Pro'
@@ -270,36 +297,60 @@ export default function SettingsPage() {
 
     return (
         <>
-            <Box display="flex" flexDirection="column" alignItems="center" sx={{ pb: 4 }}>
-                <Stack spacing={2.5} alignItems="stretch" sx={{ maxWidth: 560, width: '100%' }}>
+            <Box sx={{ display: "flex", flexDirection: "column", alignItems: "center", pb: 4 }}>
+                <Stack spacing={2.5} sx={{
+                    alignItems: "stretch",
+                    maxWidth: 560, width: '100%',
+                    [desktopQuery]: {
+                        maxWidth: 1040, display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', alignItems: 'stretch',
+                        '&& > *': { m: 0, minWidth: 0 },
+                        '& > .MuiPaper-root:not(.MuiAlert-root)': {
+                            p: 0, py: 2.5, borderBottom: 1, borderColor: 'divider',
+                            borderRadius: 0, boxShadow: 'none', background: 'transparent',
+                        },
+                        '& > .settings-row': {
+                            display: 'grid', gridTemplateColumns: 'minmax(160px, 26%) minmax(0, 1fr)',
+                            alignItems: 'start', gap: 2.5,
+                        },
+                        '& .settings-heading': {
+                            m: 0, color: 'text.primary', fontSize: 16, fontWeight: 700, textTransform: 'none',
+                        },
+                    },
+                }}>
 
                     {/* ─── Connection Card ─── */}
                     <ConnectionCard />
 
                     {/* ─── Profile Card ─── */}
-                    <Paper elevation={4} sx={{ borderRadius: "20px", p: 3 }}>
-                        <Box sx={{ display: 'flex', alignItems: 'center', gap: 2.5, mb: 2.5 }}>
-                            <Avatar
-                                src={`https://api.dicebear.com/9.x/shapes/svg?seed=${currentUserDetails.recordID}`}
+                    <Paper elevation={4} className="settings-row" sx={{ borderRadius: "20px", p: 3 }}>
+                        <Box sx={{
+                            display: 'flex', alignItems: 'center', gap: 2.5, mb: 2.5,
+                            [desktopQuery]: { gap: 1.25, mb: 0, minWidth: 0 },
+                        }}>
+                            <UserAvatar
+                                user={currentUserDetails}
                                 sx={{
                                     width: 72,
                                     height: 72,
                                     fontSize: '1.6rem',
-                                    fontWeight: 700,
-                                    bgcolor: theme.palette.primary.main,
-                                    color: theme.palette.primary.contrastText,
                                     boxShadow: `0 4px 14px ${alpha(theme.palette.primary.main, 0.25)}`,
-                                }}>
-                                {getInitials(currentUserDetails.fullName)}
-                            </Avatar>
+                                    [desktopQuery]: { width: 40, height: 40, fontSize: 14, boxShadow: 'none' },
+                                }}
+                            />
                             <Box sx={{ flex: 1, minWidth: 0 }}>
-                                <Typography variant="h6" sx={{ fontWeight: 700, lineHeight: 1.2 }} noWrap>
+                                <Typography variant="h6" sx={{ fontWeight: 700, lineHeight: 1.2, [desktopQuery]: { fontSize: 16 } }}
+                                    noWrap title={currentUserDetails.fullName || undefined}>
                                     {currentUserDetails.fullName || 'User'}
                                 </Typography>
                             </Box>
                         </Box>
-                        <Divider sx={{ mb: 2 }} />
-                        <Stack direction="row" spacing={1.5}>
+                        <Divider sx={{ mb: 2, [desktopQuery]: { display: 'none' } }} />
+                        <Stack direction="row" spacing={1.5} sx={{
+                            [desktopQuery]: {
+                                flexWrap: 'wrap', rowGap: 1, justifyContent: 'flex-start',
+                                '& > .MuiButton-root': { flex: '0 1 auto', borderColor: 'divider' },
+                            },
+                        }}>
                             <Button
                                 variant="outlined" startIcon={<QrCodeIcon />}
                                 onClick={() => setQrOpen(true)}
@@ -351,56 +402,62 @@ export default function SettingsPage() {
                     )}
 
                     {/* ─── Preferences Card ─── */}
-                    <Paper elevation={4} sx={{ borderRadius: "20px", p: 3 }}>
-                        <Typography color="text.secondary" variant="subtitle2" sx={{ fontWeight: 800, mb: 2.5, textTransform: 'uppercase' }}>
+                    <Paper elevation={4} className="settings-row" sx={{ borderRadius: "20px", p: 3 }}>
+                        <Typography className="settings-heading" component="h2" color="text.secondary" variant="subtitle2" sx={{ fontWeight: 800, mb: 2.5, textTransform: 'uppercase' }}>
                             Preferences
                         </Typography>
 
-                        <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5 }}>
-                                <DarkModeIcon sx={{ color: theme.palette.mode === 'dark' ? '#90caf9' : '#5c6bc0', fontSize: 22 }} />
-                                <Box>
-                                    <Typography variant="body2" sx={{ fontWeight: 600 }}>Dark Mode</Typography>
-                                    <Typography variant="caption" color="text.secondary">Easier on the eyes</Typography>
-                                </Box>
-                            </Box>
-                            <Switch size="small" checked={slideCheck} onChange={handleThemeToggle} />
-                        </Box>
-
-                        {showNotificationsSetting && (
-                            <>
-                                <Divider sx={{ my: 2 }} />
-                                <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                                    <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5 }}>
-                                        <NotificationsIcon sx={{ color: '#f57c00', fontSize: 22 }} />
-                                        <Box>
-                                            <Typography variant="body2" sx={{ fontWeight: 600 }}>Task Notifications</Typography>
-                                            <Typography variant="caption" color="text.secondary">Daily reminders for due tasks</Typography>
-                                        </Box>
+                        <Box sx={settingsContentSx}>
+                            <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', [desktopQuery]: { minHeight: 44 } }}>
+                                <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5 }}>
+                                    <DarkModeIcon sx={{ color: theme.palette.mode === 'dark' ? '#90caf9' : '#5c6bc0', fontSize: 22, [desktopQuery]: { color: 'text.secondary' } }} />
+                                    <Box>
+                                        <Typography variant="body2" sx={{ fontWeight: 600 }}>Dark Mode</Typography>
+                                        <Typography variant="caption" color="text.secondary" sx={{ [desktopQuery]: { display: 'none' } }}>Easier on the eyes</Typography>
                                     </Box>
-                                    <Switch size="small" checked={notificationsEnabled} onChange={handleNotificationsToggle} />
                                 </Box>
-                                {permissionMismatch && (
-                                    <Alert
-                                        severity="warning"
-                                        sx={{ borderRadius: 2, mt: 2 }}
-                                        action={
-                                            <Button color="inherit" onClick={handleFixPermission}>
-                                                {Notification.permission === 'denied' ? 'How to fix' : 'Allow'}
-                                            </Button>
-                                        }
-                                    >
-                                        Notifications blocked at system level
-                                    </Alert>
-                                )}
-                            </>
-                        )}
+                                <Switch size="small" checked={slideCheck} onChange={handleThemeToggle} slotProps={{ input: { 'aria-label': 'Dark mode' } }} />
+                            </Box>
+
+                            {showNotificationsSetting && (
+                                <>
+                                    <Divider sx={{ my: 2, [desktopQuery]: { my: 1 } }} />
+                                    <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                                        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5 }}>
+                                            <NotificationsIcon sx={{ color: '#f57c00', fontSize: 22, [desktopQuery]: { color: 'text.secondary' } }} />
+                                            <Box>
+                                                <Typography variant="body2" sx={{ fontWeight: 600 }}>Task Notifications</Typography>
+                                                <Typography variant="caption" color="text.secondary">Daily reminders for due tasks</Typography>
+                                            </Box>
+                                        </Box>
+                                        <Switch size="small" checked={notificationsEnabled} onChange={handleNotificationsToggle}
+                                            slotProps={{ input: { 'aria-label': 'Task notifications' } }} />
+                                    </Box>
+                                    {permissionMismatch && (
+                                        <Alert
+                                            severity="warning"
+                                            sx={{ borderRadius: 2, mt: 2 }}
+                                            action={
+                                                <Button color="inherit" onClick={handleFixPermission}>
+                                                    {Notification.permission === 'denied' ? 'How to fix' : 'Allow'}
+                                                </Button>
+                                            }
+                                        >
+                                            Notifications blocked at system level
+                                        </Alert>
+                                    )}
+                                </>
+                            )}
+                        </Box>
                     </Paper>
 
                     {/* ─── Account Card ─── */}
-                    <Paper elevation={4} sx={{ borderRadius: "20px", p: 3 }}>
-                        <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', mb: 2.5 }}>
-                            <Typography color="text.secondary" variant="subtitle2" sx={{ fontWeight: 800, textTransform: 'uppercase' }}>
+                    <Paper elevation={4} className="settings-row" sx={{ borderRadius: "20px", p: 3 }}>
+                        <Box sx={{
+                            display: 'flex', alignItems: 'center', justifyContent: 'space-between', mb: 2.5,
+                            [desktopQuery]: { flexWrap: 'wrap', justifyContent: 'flex-start', gap: 1, mb: 0 },
+                        }}>
+                            <Typography className="settings-heading" component="h2" color="text.secondary" variant="subtitle2" sx={{ fontWeight: 800, textTransform: 'uppercase' }}>
                                 Account
                             </Typography>
                             <Chip
@@ -411,7 +468,7 @@ export default function SettingsPage() {
                             />
                         </Box>
 
-                        <Stack spacing={1.5}>
+                        <Stack spacing={1.5} sx={settingsActionRowsSx}>
                             {subscriptionState !== 'free' && (
                                 <Button
                                     variant="outlined" fullWidth startIcon={<ManageAccountsIcon />}
@@ -434,19 +491,21 @@ export default function SettingsPage() {
                     </Paper>
 
                     {/* ─── Export Card ─── */}
-                    <Paper elevation={4} sx={{ borderRadius: "20px", p: 3 }}>
-                        <Typography color="text.secondary" variant="subtitle2" sx={{ fontWeight: 800, mb: 1, textTransform: 'uppercase' }}>
-                            Export Data
-                        </Typography>
-                        <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 2.5 }}>
-                            Download your data as CSV files
-                        </Typography>
+                    <Paper elevation={4} className="settings-row" sx={{ borderRadius: "20px", p: 3 }}>
+                        <Box sx={settingsContentSx}>
+                            <Typography className="settings-heading" component="h2" color="text.secondary" variant="subtitle2" sx={{ fontWeight: 800, mb: 1, textTransform: 'uppercase' }}>
+                                Export Data
+                            </Typography>
+                            <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 2.5, [desktopQuery]: { mb: 0, mt: 0.5 } }}>
+                                Download your data as CSV files
+                            </Typography>
+                        </Box>
 
                         {hasPro ? (
-                            <Stack direction={bigger ? "row" : "column"} spacing={1.5}>
+                            <Stack direction={bigger ? "row" : "column"} spacing={1.5} sx={settingsActionRowsSx}>
                                 <Button
                                     color='secondary'
-                                    component={CSVLink} data={notesCSVData} filename="simpletracker-notes.csv" target="_blank"
+                                    onClick={() => downloadCsv("simpletracker-notes.csv", notesCSVData)}
                                     variant="outlined" startIcon={<DownloadIcon />}
                                     sx={{ textDecoration: 'none', textTransform: 'none', borderRadius: 2 }}
                                 >
@@ -454,7 +513,7 @@ export default function SettingsPage() {
                                 </Button>
                                 <Button
                                     color='secondary'
-                                    component={CSVLink} data={tasksCSVData} filename="simpletracker-tasks.csv" target="_blank"
+                                    onClick={() => downloadCsv("simpletracker-tasks.csv", tasksCSVData)}
                                     variant="outlined" startIcon={<DownloadIcon />}
                                     sx={{ textDecoration: 'none', textTransform: 'none', borderRadius: 2 }}
                                 >
@@ -462,7 +521,7 @@ export default function SettingsPage() {
                                 </Button>
                                 <Button
                                     color='secondary'
-                                    component={CSVLink} data={projectsCSVData} filename="simpletracker-projects.csv" target="_blank"
+                                    onClick={() => downloadCsv("simpletracker-projects.csv", projectsCSVData)}
                                     variant="outlined" startIcon={<DownloadIcon />}
                                     sx={{ textDecoration: 'none', textTransform: 'none', borderRadius: 2 }}
                                 >
@@ -470,7 +529,11 @@ export default function SettingsPage() {
                                 </Button>
                             </Stack>
                         ) : (
-                            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5, p: 2, borderRadius: 2, bgcolor: alpha(theme.palette.action.disabled, 0.04) }}>
+                            <Box sx={{
+                                display: 'flex', alignItems: 'center', gap: 1.5, p: 2, borderRadius: 2,
+                                bgcolor: alpha(theme.palette.action.disabled, 0.04),
+                                [desktopQuery]: { bgcolor: 'transparent', px: 0, py: 1 },
+                            }}>
                                 <LockIcon sx={{ color: 'text.disabled', fontSize: 20 }} />
                                 <Typography variant="body2" color="text.secondary" sx={{ flex: 1 }}>
                                     Exports are a Pro feature
@@ -481,12 +544,12 @@ export default function SettingsPage() {
                     </Paper>
 
                     {/* ─── Support Card ─── */}
-                    <Paper elevation={4} sx={{ borderRadius: "20px", p: 3 }}>
-                        <Typography color="text.secondary" variant="subtitle2" sx={{ fontWeight: 800, mb: 2.5, textTransform: 'uppercase' }}>
+                    <Paper elevation={4} className="settings-row" sx={{ borderRadius: "20px", p: 3 }}>
+                        <Typography className="settings-heading" component="h2" color="text.secondary" variant="subtitle2" sx={{ fontWeight: 800, mb: 2.5, textTransform: 'uppercase' }}>
                             Support
                         </Typography>
 
-                        <Stack direction={bigger ? "row" : "column"} spacing={1.5}>
+                        <Stack direction={bigger ? "row" : "column"} spacing={1.5} sx={settingsActionRowsSx}>
                             <Button
                                 color='primary'
                                 variant="outlined" startIcon={<MenuBookIcon />}

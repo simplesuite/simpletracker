@@ -9,14 +9,13 @@ import * as Sharing from 'expo-sharing';
 import QRCode from 'react-native-qrcode-svg';
 import { Button, Card, Dialog, Divider, Pill, Radio, Snackbar, Text, TextField, getUiTheme } from '@simpletracker/ui';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
-import { clearLocalData, useNoteStore, useProjectStore, useTaskStore } from '@simpletracker/core';
+import { clearLocalData, toCsv, useNoteStore, useProjectStore, useTaskStore } from '@simpletracker/core';
 import type { Note, Project, Task } from '@simpletracker/core';
 import { supabase } from '../lib/supabase';
 import { useAuthStore } from '../store/authStore';
 import { useThemeStore } from '../store/themeStore';
 import { useEntitlement, redirectToBillingPortal, redirectToCheckout } from '../lib/entitlement';
 import { getEffectiveNotificationsEnabled, getNotificationsEnabled, getReminderPreferences, getReminderSoundEnabled, getReminderTime, setTaskNotificationsEnabled, setTaskReminderKindEnabled, setTaskReminderSoundEnabled, setTaskReminderTime, type ReminderPreferences, type ReminderTime } from '../lib/notifications';
-import { toCsv } from '../lib/csv';
 
 const appUrl = 'https://tracker.simplesuite.dev';
 const guidesUrl = 'https://simplesuite.dev/guides';

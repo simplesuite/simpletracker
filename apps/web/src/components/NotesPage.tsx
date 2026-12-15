@@ -1,3 +1,7 @@
+import ListItemButton from '@mui/material/ListItemButton';
+import FilterListIcon from '@mui/icons-material/FilterList';
+import { cardGridSx, collectionSx, CreateButton, desktopCardSx, DesktopEmptyState, DesktopCollectionBar, desktopSearchSx } from './desktop/CollectionControls';
+import { desktopPaneInset, desktopQuery, useDesktopLayout } from '../lib/useDesktopLayout';
 import React from "react";
 import Typography from "@mui/material/Typography";
 import Box from "@mui/material/Box";
@@ -20,7 +24,7 @@ import InputAdornment from "@mui/material/InputAdornment";
 import IconButton from "@mui/material/IconButton";
 import Stack from "@mui/material/Stack";
 import NoteOutlinedIcon from "@mui/icons-material/NoteOutlined";
-import { useNavigate, useParams } from "react-router-dom";
+import { Link as RouterLink, useNavigate, useParams } from "react-router-dom";
 import { useNoteStore } from '@simpletracker/core';
 import { useProjectStore } from '@simpletracker/core';
 import { useGlobalStore } from "../store/globalStore";
@@ -59,6 +63,7 @@ function formatTimestamp(ts: number): string {
 }
 
 export default function NotesPage() {
+  const desktop = useDesktopLayout();
   const navigate = useNavigate();
   const { id: selectedNoteID } = useParams<{ id: string }>();
   const notes = useNoteStore((s) => s.notes);
@@ -234,7 +239,9 @@ export default function NotesPage() {
   };
 
   const renderNoteGrid = (noteList: Note[]) => (
-    <Stack spacing={1.25}>
+    <Stack spacing={desktop ? 0 : 1.25} sx={desktop ? {
+      ...cardGridSx, gridTemplateColumns: selectedNoteID ? 'minmax(0, 1fr)' : cardGridSx.gridTemplateColumns,
+    } : undefined}>
       {noteList.map((note) => {
         const listPreview =
           note.noteType === "list" ? listItems[note.recordID] : undefined;
@@ -242,8 +249,11 @@ export default function NotesPage() {
         return (
           <Paper
             key={note.recordID}
+            component={desktop ? RouterLink : 'div'}
+            {...(desktop ? { to: `/notes/${note.recordID}` } : {})}
             aria-current={selected ? "true" : undefined}
             sx={{
+              ...desktopCardSx,
               position: "relative",
               borderRadius: "20px",
               border: "1px solid",
@@ -269,23 +279,26 @@ export default function NotesPage() {
                 bottom: 0,
                 width: 4,
                 bgcolor: "primary.main",
-                borderTopLeftRadius: "20px",
-                borderBottomLeftRadius: "20px",
+                borderTopLeftRadius: desktop ? "12px" : "20px",
+                borderBottomLeftRadius: desktop ? "12px" : "20px",
                 transform: selected ? "scaleX(1)" : "scaleX(0)",
                 transformOrigin: "left center",
                 opacity: selected ? 1 : 0,
                 transition: "transform 0.2s ease, opacity 0.2s ease",
               },
             }}
-            onClick={() => navigate(`/notes/${note.recordID}`)}
+            onClick={desktop ? undefined : () => navigate(`/notes/${note.recordID}`)}
           >
-            <Box sx={{ display: "flex", alignItems: "center", px: 2, py: 1.5, gap: 1.5 }}>
+            <Box sx={{
+              display: "flex", alignItems: desktop ? "flex-start" : "center", px: 2,
+              py: desktop ? 2 : 1.5, gap: 1.5,
+            }}>
               <Box
                 sx={{
                   flexShrink: 0,
-                  width: 44,
-                  height: 44,
-                  borderRadius: "15px",
+                  width: desktop ? 36 : 44,
+                  height: desktop ? 36 : 44,
+                  borderRadius: desktop ? "10px" : "15px",
                   display: "flex",
                   alignItems: "center",
                   justifyContent: "center",
@@ -326,7 +339,8 @@ export default function NotesPage() {
                     color="text.secondary"
                     sx={{
                       display: "-webkit-box",
-                      WebkitLineClamp: 2,
+                      WebkitLineClamp: desktop && !selectedNoteID ? 4 : 2,
+                      [desktopQuery]: { overflowWrap: "anywhere" },
                       WebkitBoxOrient: "vertical",
                       overflow: "hidden",
                     }}
@@ -354,7 +368,7 @@ export default function NotesPage() {
                   </Box>
                 )}
 
-                <Box sx={{ display: "flex", alignItems: "center", gap: 0.75, mt: 0.5 }}>
+                <Box sx={{ display: "flex", alignItems: "center", gap: 0.75, mt: 0.5, [desktopQuery]: { flexWrap: "wrap" } }}>
                   <Typography variant="caption" color="text.secondary">
                     {formatTimestamp(note.updatedAt)}
                   </Typography>
@@ -382,7 +396,7 @@ export default function NotesPage() {
                         label={projectNameMap.get(note.projectID)}
                         size="small"
                         variant="outlined"
-                        sx={{ height: 20, fontSize: "0.65rem" }}
+                        sx={{ height: 20, fontSize: "0.65rem", [desktopQuery]: { maxWidth: 145 } }}
                       />
                     )}
                   </Box>
@@ -413,44 +427,62 @@ export default function NotesPage() {
     [selectedProjectIDs]
   );
 
-  return (
-    <Box sx={{ maxWidth: 600, mx: "auto" }}>
-      <TextField
-        size="small"
-        placeholder="Search notes..."
-        value={searchQuery}
-        onChange={(e) => setSearchQuery(e.target.value)}
-        fullWidth
-        sx={{ mb: 2 }}
-        slotProps={{
-          input: {
-            startAdornment: (
-              <InputAdornment position="start">
-                <SearchIcon fontSize="small" color="action" />
-              </InputAdornment>
-            ),
-            endAdornment: searchQuery ? (
-              <InputAdornment position="end">
-                <IconButton
-                  size="small"
-                  onClick={() => setSearchQuery("")}
-                  aria-label="Clear search"
-                >
-                  <ClearIcon fontSize="small" />
-                </IconButton>
-              </InputAdornment>
-            ) : null,
-          },
-        }}
-      />
+  const showProjectPanel = desktop && !selectedNoteID && sortedProjects.length > 0;
+  const pinnedNotes = desktop && !selectedNoteID ? filteredActiveNotes.filter(note => note.pinned) : [];
+  const recentNotes = pinnedNotes.length > 0 ? filteredActiveNotes.filter(note => !note.pinned) : [];
+  const searchField = (
+    <TextField
+      size="small"
+      placeholder="Search notes..."
+      value={searchQuery}
+      onChange={(e) => setSearchQuery(e.target.value)}
+      fullWidth
+      sx={{ mb: desktop ? 0 : 2, ...desktopSearchSx }}
+      slotProps={{
+        htmlInput: desktop ? { 'aria-label': 'Search notes' } : undefined,
+        input: {
+          startAdornment: (
+            <InputAdornment position="start">
+              <SearchIcon fontSize="small" color="action" />
+            </InputAdornment>
+          ),
+          endAdornment: searchQuery ? (
+            <InputAdornment position="end">
+              <IconButton
+                size="small"
+                onClick={() => setSearchQuery("")}
+                aria-label="Clear search"
+              >
+                <ClearIcon fontSize="small" />
+              </IconButton>
+            </InputAdornment>
+          ) : null,
+        },
+      }}
+    />
+  );
 
-      {/* Project filter chips */}
-      {sortedProjects.length > 0 && (
+  return (
+    <Box sx={collectionSx}>
+      {desktop ? (
+        <>
+          <DesktopCollectionBar
+            search={searchField}
+            action={<CreateButton label="New note" onClick={handleCreateNote} />}
+          />
+          <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+            {filteredActiveNotes.length} active · {filteredArchivedNotes.length} archived
+          </Typography>
+        </>
+      ) : searchField}
+
+      {!showProjectPanel && sortedProjects.length > 0 && (
         <Box
           sx={{
             display: "flex",
             gap: 1,
             overflowX: "auto",
+            [desktopQuery]: { flexWrap: 'wrap', overflowX: 'visible', '& .MuiChip-root': { maxWidth: '100%' } },
             pb: 1,
             mb: 1.5,
             "&::-webkit-scrollbar": { display: "none" },
@@ -465,6 +497,7 @@ export default function NotesPage() {
                 label={`${project.name} (${count})`}
                 variant={selectedProjectIDs.has(project.recordID) ? "filled" : "outlined"}
                 color={selectedProjectIDs.has(project.recordID) ? "primary" : "default"}
+                aria-pressed={desktop ? selectedProjectIDs.has(project.recordID) : undefined}
                 onClick={() => toggleProjectFilter(project.recordID)}
                 sx={{ flexShrink: 0 }}
               />
@@ -473,61 +506,138 @@ export default function NotesPage() {
         </Box>
       )}
 
-      {loading && filteredActiveNotes.length === 0 ? (
-        <Box sx={{ display: "flex", justifyContent: "center", mt: 4 }}>
-          <CircularProgress />
-        </Box>
-      ) : filteredActiveNotes.length === 0 &&
-        filteredArchivedNotes.length === 0 ? (
-        <Typography variant="body1" color="text.secondary" sx={{ mt: 2 }}>
-          {searchQuery.trim()
-            ? "No notes match your search."
-            : "No notes yet. Tap + to create one."}
-        </Typography>
-      ) : (
-        <>
-          {filteredActiveNotes.length > 0 && (
-            <Fade key={filterKey} in timeout={300}>
-              <div>{renderNoteGrid(filteredActiveNotes)}</div>
-            </Fade>
-          )}
-
-          {filteredArchivedNotes.length > 0 && (
-            <>
-              <Box
-                onClick={() => setArchivedExpanded(!archivedExpanded)}
-                sx={{
-                  display: "flex",
-                  alignItems: "center",
-                  cursor: "pointer",
-                  mt: filteredActiveNotes.length > 0 ? 2 : 0,
-                  mb: 1,
-                  px: 1,
-                  py: 0.5,
-                  borderRadius: 1,
-                  "&:hover": { bgcolor: "action.hover" },
-                }}
-              >
-                {archivedExpanded ? (
-                  <ExpandLessIcon fontSize="small" />
-                ) : (
-                  <ExpandMoreIcon fontSize="small" />
-                )}
-                <Typography
-                  variant="body2"
-                  color="text.secondary"
-                  sx={{ ml: 0.5 }}
+      <Box sx={showProjectPanel ? {
+        display: 'grid', gridTemplateColumns: 'minmax(168px, 216px) minmax(0, 1fr)',
+        gap: 2, alignItems: 'start',
+      } : { display: 'contents' }}>
+        {showProjectPanel && (
+          <Paper component="section" aria-label="Project filters" variant="outlined" sx={{
+            minWidth: 0, borderRadius: '12px', p: 1,
+            position: 'sticky', top: desktopPaneInset,
+            maxHeight: `calc(100dvh - ${desktopPaneInset} - 16px)`, overflowY: 'auto',
+          }}>
+            <Typography component="h2" variant="subtitle2" sx={{
+              display: 'flex', alignItems: 'center', gap: 0.75, px: 1, py: 1,
+              fontWeight: 700, color: 'text.secondary',
+            }}>
+              <FilterListIcon fontSize="small" />Filter by project
+            </Typography>
+            <ListItemButton
+              selected={selectedProjectIDs.size === 0}
+              aria-pressed={selectedProjectIDs.size === 0}
+              onClick={() => setSelectedProjectIDs(new Set())}
+              sx={{ borderRadius: '8px', minHeight: 38, gap: 1, px: 1.25 }}
+            >
+              <Typography variant="body2" sx={{ fontWeight: 600 }}>All projects</Typography>
+            </ListItemButton>
+            {sortedProjects.map(project => {
+              const selected = selectedProjectIDs.has(project.recordID);
+              return (
+                <ListItemButton
+                  key={project.recordID}
+                  selected={selected}
+                  aria-pressed={selected}
+                  onClick={() => toggleProjectFilter(project.recordID)}
+                  sx={{ borderRadius: '8px', minHeight: 38, gap: 1, px: 1.25 }}
                 >
-                  Archived ({filteredArchivedNotes.length})
-                </Typography>
-              </Box>
-              <Collapse in={archivedExpanded}>
-                {renderNoteGrid(filteredArchivedNotes)}
-              </Collapse>
+                  <FolderIcon fontSize="small" color="action" />
+                  <Typography variant="body2" noWrap title={project.name}>{project.name}</Typography>
+                  <Typography variant="caption" color="text.secondary" sx={{ ml: 'auto', fontVariantNumeric: 'tabular-nums' }}>
+                    {activeNotes.filter(note => note.projectID === project.recordID).length}
+                  </Typography>
+                </ListItemButton>
+              );
+            })}
+          </Paper>
+        )}
+
+        <Box sx={showProjectPanel ? { minWidth: 0 } : { display: 'contents' }}>
+          {loading && filteredActiveNotes.length === 0 ? (
+            <Box sx={{ display: "flex", justifyContent: "center", mt: 4 }}>
+              <CircularProgress />
+            </Box>
+          ) : filteredActiveNotes.length === 0 &&
+            filteredArchivedNotes.length === 0 ? desktop ? (
+            <DesktopEmptyState icon={<NoteOutlinedIcon />}
+              title={searchQuery.trim() || selectedProjectIDs.size ? "No matching notes" : "No notes yet"}
+              description={searchQuery.trim() || selectedProjectIDs.size ? "Try another search or project filter." : "Create a note or checklist to get started."}
+            />
+          ) : (
+            <Typography variant="body1" color="text.secondary" sx={{ mt: 2 }}>
+              {searchQuery.trim()
+                ? "No notes match your search."
+                : "No notes yet. Tap + to create one."}
+            </Typography>
+          ) : (
+            <>
+              {filteredActiveNotes.length > 0 && (
+                <Fade key={filterKey} in timeout={300}>
+                  <div>
+                    {pinnedNotes.length > 0 ? (
+                      <Stack spacing={2.5}>
+                        <Box component="section" aria-label="Pinned notes">
+                          <Typography component="h2" variant="subtitle2" sx={{ mb: 1, fontWeight: 700 }}>
+                            Pinned
+                          </Typography>
+                          {renderNoteGrid(pinnedNotes)}
+                        </Box>
+                        {recentNotes.length > 0 && (
+                          <Box component="section" aria-label="Recently edited notes">
+                            <Typography component="h2" variant="subtitle2" sx={{ mb: 1, fontWeight: 700 }}>
+                              Recently edited
+                            </Typography>
+                            {renderNoteGrid(recentNotes)}
+                          </Box>
+                        )}
+                      </Stack>
+                    ) : renderNoteGrid(filteredActiveNotes)}
+                  </div>
+                </Fade>
+              )}
+
+              {filteredArchivedNotes.length > 0 && (
+                <>
+                  <Box
+                    component={desktop ? 'button' : 'div'}
+                    type={desktop ? 'button' : undefined}
+                    aria-expanded={desktop ? archivedExpanded : undefined}
+                    onClick={() => setArchivedExpanded(!archivedExpanded)}
+                    sx={{
+                      display: "flex",
+                      alignItems: "center",
+                      cursor: "pointer",
+                      mt: filteredActiveNotes.length > 0 ? 2 : 0,
+                      [desktopQuery]: { bgcolor: 'transparent', border: 0, color: 'text.secondary', font: 'inherit' },
+                      mb: 1,
+                      px: 1,
+                      py: 0.5,
+                      borderRadius: 1,
+                      "&:hover": { bgcolor: "action.hover" },
+                    }}
+                  >
+                    {archivedExpanded ? (
+                      <ExpandLessIcon fontSize="small" />
+                    ) : (
+                      <ExpandMoreIcon fontSize="small" />
+                    )}
+                    <Typography
+                      component={desktop ? 'span' : 'p'}
+                      variant="body2"
+                      color="text.secondary"
+                      sx={{ ml: 0.5 }}
+                    >
+                      Archived ({filteredArchivedNotes.length})
+                    </Typography>
+                  </Box>
+                  <Collapse in={archivedExpanded}>
+                    {renderNoteGrid(filteredArchivedNotes)}
+                  </Collapse>
+                </>
+              )}
             </>
           )}
-        </>
-      )}
+        </Box>
+      </Box>
 
       <Fab
         color="primary"
@@ -536,6 +646,7 @@ export default function NotesPage() {
         sx={{
           position: "fixed",
           bottom: 88,
+          [desktopQuery]: { display: "none" },
           right: 24,
         }}
       >

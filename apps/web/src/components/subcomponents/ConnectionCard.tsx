@@ -91,8 +91,8 @@ export default function ConnectionCard() {
     };
 
     return (
-        <Paper elevation={4} sx={{ borderRadius: "20px", p: 3 }}>
-            <Typography color="text.secondary" variant="subtitle2" sx={{ fontWeight: 800, mb: 2.5, textTransform: 'uppercase' }}>
+        <Paper elevation={4} className="settings-row" sx={{ borderRadius: "20px", p: 3 }}>
+            <Typography className="settings-heading" component="h2" color="text.secondary" variant="subtitle2" sx={{ fontWeight: 800, mb: 2.5, textTransform: 'uppercase' }}>
                 Connection
             </Typography>
             <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1.5 }}>

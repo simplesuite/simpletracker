@@ -147,7 +147,7 @@ export default function LoginPage() {
                     >
                         <Grid container rowSpacing={2}>
                             <Grid size={12} sx={{ my: 5 }}>
-                                <Stack direction='row' alignItems='center'>
+                                <Stack direction='row' sx={{ alignItems: "center" }}>
                                     <img
                                         height='50'
                                         src={logo}
@@ -215,7 +215,7 @@ export default function LoginPage() {
                                 )}
                             </Grid>
                             <Grid size={12}>
-                                <Typography display='inline' variant='body2'>Don't have an account? </Typography>
+                                <Typography sx={{ display: "inline" }} variant='body2'>Don't have an account? </Typography>
                                 <Button size='small' onClick={handleRedirectSignIn}>Sign Up</Button>
                             </Grid>
                             <Grid size={12} sx={{ textAlign: 'center' }}>

@@ -1,3 +1,6 @@
+import { desktopToolbarOffset, useDesktopLayout } from '../lib/useDesktopLayout';
+import { DetailBackButton, detailPanelSx } from './desktop/DetailControls';
+import SharingDetails from './desktop/SharingDetails';
 import React, { useEffect, useState, useCallback, useRef } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import Box from '@mui/material/Box';
@@ -108,24 +111,26 @@ function ListItemTextField({ value, onSave, onEnter, autoFocus }: { value: strin
                     onEnter();
                 }
             }}
-            inputProps={{ maxLength: 255 }}
+            slotProps={{ htmlInput: { maxLength: 255 } }}
             sx={{ '& .MuiInput-input': { py: 0.5 } }}
         />
     );
 }
 
 interface NoteDetailPageProps {
-    /** When provided, use this id instead of the route param (embedded/split-view mode). */
+    /** When provided, use this id instead of the route param (when hosted by another view). */
     id?: string;
-    /** When provided, called instead of router back navigation (embedded/split-view mode). */
+    /** When provided, called instead of router back navigation (when hosted by another view). */
     onBack?: () => void;
+    backLabel?: string;
 }
 
-export default function NoteDetailPage({ id: idProp, onBack }: NoteDetailPageProps = {}) {
+export default function NoteDetailPage({ id: idProp, onBack, backLabel = 'Back to notes' }: NoteDetailPageProps = {}) {
+    const desktop = useDesktopLayout();
     const params = useParams<{ id: string }>();
     const id = idProp ?? params.id;
     const navigate = useNavigate();
-    // Close the detail view: use the provided callback (split-view) or router back (full page).
+    // Close the detail view: use the provided callback or router back (full page).
     const closeDetail = useCallback(() => {
         if (onBack) {
             onBack();
@@ -749,7 +754,7 @@ export default function NoteDetailPage({ id: idProp, onBack }: NoteDetailPagePro
 
     if (loading) {
         return (
-            <Box display="flex" justifyContent="center" alignItems="center" minHeight="40vh">
+            <Box sx={{ display: "flex", justifyContent: "center", alignItems: "center", minHeight: "40vh" }}>
                 <CircularProgress />
             </Box>
         );
@@ -758,7 +763,7 @@ export default function NoteDetailPage({ id: idProp, onBack }: NoteDetailPagePro
     if (error && !title && !body) {
         return (
             <Box sx={{ p: 2 }}>
-                <IconButton onClick={handleBack} sx={{ mb: 1 }}>
+                <IconButton onClick={handleBack} aria-label={backLabel} sx={{ mb: 1 }}>
                     <ArrowBackIcon />
                 </IconButton>
                 <Alert severity="error">{error}</Alert>
@@ -766,8 +771,26 @@ export default function NoteDetailPage({ id: idProp, onBack }: NoteDetailPagePro
         );
     }
 
-    // Embedded (split-view) mode fills the pane; full-page mode keeps the centered column.
+    // Hosted details fill the available width.
     const embedded = idProp != null;
+
+    const createdDate = createdAt
+        ? new Date(createdAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })
+        : undefined;
+    const projectField = (
+        <Autocomplete
+            size="small"
+            options={projects}
+            getOptionLabel={(option) => option.name}
+            value={projects.find((p) => p.recordID === projectID) || null}
+            onChange={(_, newValue) => handleProjectChange(newValue?.recordID || '')}
+            disabled={!!offlineMessage && isShared}
+            sx={{ flex: 1, minWidth: 0 }}
+            renderInput={(params) => (
+                <TextField {...params} label={desktop ? "Project" : undefined} placeholder={desktop ? "No project" : "Project"} variant="outlined" />
+            )}
+        />
+    );
 
     return (
         <Box sx={{
@@ -781,18 +804,16 @@ export default function NoteDetailPage({ id: idProp, onBack }: NoteDetailPagePro
             pb: { xs: '80svh', md: 0 },
         }}>
             {/* Header with back button and menu */}
-            <Box display="flex" alignItems="flex-start" justifyContent="space-between" sx={{ mb: 2 }}>
-                <IconButton onClick={handleBack} aria-label="Back to notes">
-                    <ArrowBackIcon />
-                </IconButton>
+            <Box sx={{ display: "flex", alignItems: desktop ? 'center' : 'flex-start', justifyContent: "space-between", mb: 2, gap: desktop ? 1 : 0 }}>
+                <DetailBackButton desktop={desktop} label={backLabel} onClick={handleBack} />
                 {/* Shared indicator avatars */}
-                {isShared && !isCreator && (
+                {!desktop && isShared && !isCreator && (
                     <Avatar
                         src={`https://api.dicebear.com/9.x/shapes/svg?seed=${creatorID}`}
                         sx={{ width: 28, height: 28, mt: 0.75, mr: 0.75 }}
                     />
                 )}
-                {isCreator && shares.length > 0 && (
+                {!desktop && isCreator && shares.length > 0 && (
                     <Box sx={{ display: 'flex', mt: 0.75, mr: 0.75 }}>
                         {shares.slice(0, 3).map((share) => (
                             <Avatar
@@ -803,20 +824,7 @@ export default function NoteDetailPage({ id: idProp, onBack }: NoteDetailPagePro
                         ))}
                     </Box>
                 )}
-                {/* Project assignment */}
-                {/* Project assignment */}
-                <Autocomplete
-                    size="small"
-                    options={projects}
-                    getOptionLabel={(option) => option.name}
-                    value={projects.find((p) => p.recordID === projectID) || null}
-                    onChange={(_, newValue) => handleProjectChange(newValue?.recordID || '')}
-                    disabled={!!offlineMessage && isShared}
-                    sx={{ flex: 1, minWidth: 0 }}
-                    renderInput={(params) => (
-                        <TextField {...params} placeholder="Project" variant="outlined" />
-                    )}
-                />
+                {!desktop && projectField}
                 <IconButton
                     onClick={(e) => setMenuAnchorEl(e.currentTarget)}
                     aria-label="More options"
@@ -871,223 +879,271 @@ export default function NoteDetailPage({ id: idProp, onBack }: NoteDetailPagePro
             {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
             {offlineMessage && <Alert severity="warning" sx={{ mb: 2 }}>{offlineMessage}</Alert>}
 
-            {/* Title input */}
-            <TextField
-                fullWidth
-                variant="standard"
-                placeholder="Untitled"
-                value={title}
-                onChange={handleTitleChange}
-                error={!!titleError}
-                helperText={titleError || (createdAt ? `${new Date(createdAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}` : '')}
-                disabled={!!offlineMessage && isShared}
-                inputProps={{ maxLength: 255 }}
-                sx={{ my: 2, '& .MuiInput-input': { fontSize: '1.5rem', fontWeight: 500 } }}
-            />
-
-            {/* Markdown live-preview editor (text notes only) */}
-            {noteType !== 'list' && (
-                <Box sx={{
-                    border: { xs: 'none', sm: '1px solid' },
-                    borderColor: 'divider',
-                    borderRadius: { xs: 0, sm: 1 },
-                    mb: 2,
-                    mx: { xs: -2, sm: 0 },
-                    display: 'flex',
-                    flexDirection: 'column',
-                    flex: 1,
-                    overflow: { xs: 'visible', sm: 'hidden' },
-                }}>
-                    <MarkdownEditor
-                        value={body}
-                        onChange={(newBody) => {
-                            if (newBody.length > 100000) {
-                                setBodyError('Body must not exceed 100,000 characters');
-                                return;
-                            }
-                            setBodyError(null);
-                            setBody(newBody);
-                            debouncedSave({ body: newBody });
-                        }}
-                        placeholder="Write your note in markdown..."
-                        disabled={!!offlineMessage && isShared}
-                    />
-                    {bodyError && (
-                        <Typography variant="caption" color="error" sx={{ px: 2, py: 0.5 }}>
-                            {bodyError}
-                        </Typography>
-                    )}
-                </Box>
-            )}
-
-            {/* Checklist editor (list notes only) */}
-            {noteType === 'list' && (
-                <Box sx={{ mb: 2 }}>
-                    <List dense disablePadding>
-                        {currentListItems.filter((i) => !i.isCompleted).map((item) => (
-                            <ListItem
-                                key={item.recordID}
-                                disablePadding
-                                draggable
-                                onDragStart={(e) => handleDragStart(e, item.recordID)}
-                                onDragEnd={handleDragEnd}
-                                onDragOver={(e) => handleDragOver(e, item.recordID)}
-                                onDragLeave={handleDragLeave}
-                                onDrop={(e) => handleDrop(e, item.recordID)}
-                                onClick={() => setSelectedItemId(item.recordID)}
-                                secondaryAction={
-                                    selectedItemId === item.recordID ? (
-                                        <IconButton
-                                            edge="end"
-                                            size="small"
-                                            onClick={() => handleDeleteListItem(item.recordID)}
-                                            aria-label="Delete item"
-                                        >
-                                            <CloseIcon fontSize="small" />
-                                        </IconButton>
-                                    ) : undefined
-                                }
-                                sx={{
-                                    pr: 5,
-                                    alignItems: 'flex-start',
-                                    borderTop: dragOverItemId === item.recordID && dragOverPosition === 'above' && draggedItemId !== item.recordID
-                                        ? '2px solid'
-                                        : '2px solid transparent',
-                                    borderBottom: dragOverItemId === item.recordID && dragOverPosition === 'below' && draggedItemId !== item.recordID
-                                        ? '2px solid'
-                                        : '2px solid transparent',
-                                    borderTopColor: dragOverItemId === item.recordID && dragOverPosition === 'above' && draggedItemId !== item.recordID
-                                        ? 'primary.main'
-                                        : 'transparent',
-                                    borderBottomColor: dragOverItemId === item.recordID && dragOverPosition === 'below' && draggedItemId !== item.recordID
-                                        ? 'primary.main'
-                                        : 'transparent',
-                                    transition: 'border-color 0.15s ease',
-                                    opacity: draggedItemId === item.recordID ? 0.5 : 1,
-                                }}
-                            >
-                                <ListItemIcon sx={{ minWidth: 28, mt: 1.5, cursor: 'grab', touchAction: 'none' }}>
-                                    <DragIndicatorIcon fontSize="small" color="action" />
-                                </ListItemIcon>
-                                <ListItemIcon sx={{ minWidth: 28, mt: 0.5 }}>
-                                    <Checkbox
-                                        edge="start"
-                                        checked={false}
-                                        onChange={() => handleToggleListItem(item.recordID)}
-                                        size="small"
-                                    />
-                                </ListItemIcon>
-                                <ListItemTextField
-                                    value={item.title}
-                                    onSave={(newTitle) => handleListItemTitleSave(item.recordID, newTitle)}
-                                    onEnter={handleAddListItem}
-                                    autoFocus={focusedItemId === item.recordID}
-                                />
-                            </ListItem>
-                        ))}
-                    </List>
-
-                    {/* Add new item button */}
-                    <Button
+            <Box sx={desktop ? {
+                display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) minmax(208px, 25%)', gap: 2.5, alignItems: 'start',
+            } : { display: 'contents' }}>
+                <Box sx={desktop ? {
+                    ...detailPanelSx, minHeight: `calc(100dvh - ${desktopToolbarOffset} - 120px)`,
+                } : { display: 'contents' }}>
+                    {/* Title input */}
+                    <TextField
                         fullWidth
-                        size="small"
-                        startIcon={<AddIcon />}
-                        onClick={handleAddListItem}
-                        sx={{ mt: 1, ml: 1, textTransform: 'none' }}
-                    >
-                        Add item
-                    </Button>
+                        variant="standard"
+                        placeholder="Untitled"
+                        value={title}
+                        onChange={handleTitleChange}
+                        error={!!titleError}
+                        helperText={titleError || (!desktop ? createdDate : undefined)}
+                        disabled={!!offlineMessage && isShared}
+                        slotProps={{ htmlInput: { maxLength: 255, 'aria-label': desktop ? 'Note title' : undefined } }}
+                        sx={desktop ? {
+                            mb: 2, '& .MuiInput-input': { fontSize: 'clamp(1.85rem, 3vw, 2.5rem)', fontWeight: 700, letterSpacing: '-0.035em' },
+                            '& .MuiInput-underline:before': { borderBottomColor: 'divider' },
+                        } : { my: 2, '& .MuiInput-input': { fontSize: '1.5rem', fontWeight: 500 } }}
+                    />
 
-                    {/* Completed items */}
-                    {currentListItems.filter((i) => i.isCompleted).length > 0 && (
-                        <>
-                            <Divider sx={{ my: 1.5 }} />
-                            <Box sx={{ display: 'flex', alignItems: 'center', px: 1 }}>
-                                <Box
-                                    sx={{ display: 'flex', alignItems: 'center', flex: 1, cursor: 'pointer' }}
-                                    onClick={() => toggleCompletedCollapsed()}
-                                >
-                                    <IconButton size="small" aria-label={completedCollapsed ? 'Expand completed items' : 'Collapse completed items'}>
-                                        {completedCollapsed ? <ExpandMoreIcon fontSize="small" /> : <ExpandLessIcon fontSize="small" />}
-                                    </IconButton>
-                                    <Typography variant="caption" color="text.secondary">
-                                        Completed ({currentListItems.filter((i) => i.isCompleted).length})
-                                    </Typography>
-                                </Box>
-                                <IconButton
-                                    size="small"
-                                    onClick={(e) => setCompletedItemsMenuAnchor(e.currentTarget)}
-                                    aria-label="Completed items options"
-                                >
-                                    <MoreVertIcon fontSize="small" />
-                                </IconButton>
-                                <Menu
-                                    anchorEl={completedItemsMenuAnchor}
-                                    open={Boolean(completedItemsMenuAnchor)}
-                                    onClose={() => setCompletedItemsMenuAnchor(null)}
-                                >
-                                    <MenuItem
-                                        onClick={() => {
-                                            setCompletedItemsMenuAnchor(null);
-                                            setDeleteCompletedItemsDialogOpen(true);
+                    {/* Markdown live-preview editor (text notes only) */}
+                    {noteType !== 'list' && (
+                        <Box sx={{
+                            border: desktop ? 0 : { xs: 'none', sm: '1px solid' },
+                            borderColor: 'divider',
+                            borderRadius: desktop ? 0 : { xs: 0, sm: 1 },
+                            mb: desktop ? 0 : 2,
+                            mx: desktop ? 0 : { xs: -2, sm: 0 },
+                            display: 'flex',
+                            flexDirection: 'column',
+                            flex: 1,
+                            overflow: desktop ? 'visible' : { xs: 'visible', sm: 'hidden' },
+                            ...(desktop ? {
+                                '& .cm-content': {
+                                    minHeight: `max(340px, calc(100dvh - ${desktopToolbarOffset} - 250px))`, paddingInline: 0,
+                                },
+                            } : {
+                                '@container (min-width: 0px)': {
+                                    '& .cm-content': { minHeight: 'max(300px, calc(100dvh - 300px))' },
+                                },
+                            }),
+                        }}>
+                            <MarkdownEditor
+                                value={body}
+                                onChange={(newBody) => {
+                                    if (newBody.length > 100000) {
+                                        setBodyError('Body must not exceed 100,000 characters');
+                                        return;
+                                    }
+                                    setBodyError(null);
+                                    setBody(newBody);
+                                    debouncedSave({ body: newBody });
+                                }}
+                                placeholder="Write your note in markdown..."
+                                disabled={!!offlineMessage && isShared}
+                            />
+                            {bodyError && (
+                                <Typography variant="caption" color="error" sx={{ px: 2, py: 0.5 }}>
+                                    {bodyError}
+                                </Typography>
+                            )}
+                        </Box>
+                    )}
+
+                    {/* Checklist editor (list notes only) */}
+                    {noteType === 'list' && (
+                        <Box sx={{ mb: 2 }}>
+                            <List dense disablePadding>
+                                {currentListItems.filter((i) => !i.isCompleted).map((item) => (
+                                    <ListItem
+                                        key={item.recordID}
+                                        disablePadding
+                                        draggable
+                                        onDragStart={(e) => handleDragStart(e, item.recordID)}
+                                        onDragEnd={handleDragEnd}
+                                        onDragOver={(e) => handleDragOver(e, item.recordID)}
+                                        onDragLeave={handleDragLeave}
+                                        onDrop={(e) => handleDrop(e, item.recordID)}
+                                        onClick={() => setSelectedItemId(item.recordID)}
+                                        secondaryAction={
+                                            selectedItemId === item.recordID ? (
+                                                <IconButton
+                                                    edge="end"
+                                                    size="small"
+                                                    onClick={() => handleDeleteListItem(item.recordID)}
+                                                    aria-label="Delete item"
+                                                >
+                                                    <CloseIcon fontSize="small" />
+                                                </IconButton>
+                                            ) : undefined
+                                        }
+                                        sx={{
+                                            pr: 5,
+                                            alignItems: 'flex-start',
+                                            borderTop: dragOverItemId === item.recordID && dragOverPosition === 'above' && draggedItemId !== item.recordID
+                                                ? '2px solid'
+                                                : '2px solid transparent',
+                                            borderBottom: dragOverItemId === item.recordID && dragOverPosition === 'below' && draggedItemId !== item.recordID
+                                                ? '2px solid'
+                                                : '2px solid transparent',
+                                            borderTopColor: dragOverItemId === item.recordID && dragOverPosition === 'above' && draggedItemId !== item.recordID
+                                                ? 'primary.main'
+                                                : 'transparent',
+                                            borderBottomColor: dragOverItemId === item.recordID && dragOverPosition === 'below' && draggedItemId !== item.recordID
+                                                ? 'primary.main'
+                                                : 'transparent',
+                                            transition: 'border-color 0.15s ease',
+                                            opacity: draggedItemId === item.recordID ? 0.5 : 1,
                                         }}
                                     >
-                                        <ListItemIcon><DeleteSweepIcon fontSize="small" color="error" /></ListItemIcon>
-                                        <ListItemText sx={{ color: 'error.main' }}>Delete all completed</ListItemText>
-                                    </MenuItem>
-                                </Menu>
-                            </Box>
-                            <Collapse in={!completedCollapsed}>
-                                <List dense disablePadding>
-                                    {currentListItems.filter((i) => i.isCompleted).map((item) => (
-                                        <ListItem
-                                            key={item.recordID}
-                                            disablePadding
-                                            onClick={() => setSelectedItemId(item.recordID)}
-                                            secondaryAction={
-                                                selectedItemId === item.recordID ? (
-                                                    <IconButton
-                                                        edge="end"
-                                                        size="small"
-                                                        onClick={() => handleDeleteListItem(item.recordID)}
-                                                        aria-label="Delete item"
-                                                    >
-                                                        <CloseIcon fontSize="small" />
-                                                    </IconButton>
-                                                ) : undefined
-                                            }
-                                            sx={{ pr: 5, alignItems: 'flex-start' }}
+                                        <ListItemIcon sx={{ minWidth: 28, mt: 1.5, cursor: 'grab', touchAction: 'none' }}>
+                                            <DragIndicatorIcon fontSize="small" color="action" />
+                                        </ListItemIcon>
+                                        <ListItemIcon sx={{ minWidth: 28, mt: 0.5 }}>
+                                            <Checkbox
+                                                edge="start"
+                                                checked={false}
+                                                onChange={() => handleToggleListItem(item.recordID)}
+                                                size="small"
+                                            />
+                                        </ListItemIcon>
+                                        <ListItemTextField
+                                            value={item.title}
+                                            onSave={(newTitle) => handleListItemTitleSave(item.recordID, newTitle)}
+                                            onEnter={handleAddListItem}
+                                            autoFocus={focusedItemId === item.recordID}
+                                        />
+                                    </ListItem>
+                                ))}
+                            </List>
+
+                            {/* Add new item button */}
+                            <Button
+                                fullWidth
+                                size="small"
+                                startIcon={<AddIcon />}
+                                onClick={handleAddListItem}
+                                sx={{ mt: 1, ml: 1, textTransform: 'none' }}
+                            >
+                                Add item
+                            </Button>
+
+                            {/* Completed items */}
+                            {currentListItems.filter((i) => i.isCompleted).length > 0 && (
+                                <>
+                                    <Divider sx={{ my: 1.5 }} />
+                                    <Box sx={{ display: 'flex', alignItems: 'center', px: 1 }}>
+                                        <Box
+                                            sx={{ display: 'flex', alignItems: 'center', flex: 1, cursor: 'pointer' }}
+                                            onClick={() => toggleCompletedCollapsed()}
                                         >
-                                            <ListItemIcon sx={{ minWidth: 36, mt: 0.5 }}>
-                                                <Checkbox
-                                                    edge="start"
-                                                    checked={true}
-                                                    onChange={() => handleToggleListItem(item.recordID)}
-                                                    size="small"
-                                                />
-                                            </ListItemIcon>
-                                            <Typography
-                                                variant="body2"
-                                                sx={{
-                                                    textDecoration: 'line-through',
-                                                    color: 'text.secondary',
-                                                    flex: 1,
-                                                    py: 0.5,
-                                                    whiteSpace: 'pre-wrap',
-                                                    wordBreak: 'break-word',
+                                            <IconButton size="small" aria-label={completedCollapsed ? 'Expand completed items' : 'Collapse completed items'}>
+                                                {completedCollapsed ? <ExpandMoreIcon fontSize="small" /> : <ExpandLessIcon fontSize="small" />}
+                                            </IconButton>
+                                            <Typography variant="caption" color="text.secondary">
+                                                Completed ({currentListItems.filter((i) => i.isCompleted).length})
+                                            </Typography>
+                                        </Box>
+                                        <IconButton
+                                            size="small"
+                                            onClick={(e) => setCompletedItemsMenuAnchor(e.currentTarget)}
+                                            aria-label="Completed items options"
+                                        >
+                                            <MoreVertIcon fontSize="small" />
+                                        </IconButton>
+                                        <Menu
+                                            anchorEl={completedItemsMenuAnchor}
+                                            open={Boolean(completedItemsMenuAnchor)}
+                                            onClose={() => setCompletedItemsMenuAnchor(null)}
+                                        >
+                                            <MenuItem
+                                                onClick={() => {
+                                                    setCompletedItemsMenuAnchor(null);
+                                                    setDeleteCompletedItemsDialogOpen(true);
                                                 }}
                                             >
-                                                {item.title}
-                                            </Typography>
-                                        </ListItem>
-                                    ))}
-                                </List>
-                            </Collapse>
-                        </>
+                                                <ListItemIcon><DeleteSweepIcon fontSize="small" color="error" /></ListItemIcon>
+                                                <ListItemText sx={{ color: 'error.main' }}>Delete all completed</ListItemText>
+                                            </MenuItem>
+                                        </Menu>
+                                    </Box>
+                                    <Collapse in={!completedCollapsed}>
+                                        <List dense disablePadding>
+                                            {currentListItems.filter((i) => i.isCompleted).map((item) => (
+                                                <ListItem
+                                                    key={item.recordID}
+                                                    disablePadding
+                                                    onClick={() => setSelectedItemId(item.recordID)}
+                                                    secondaryAction={
+                                                        selectedItemId === item.recordID ? (
+                                                            <IconButton
+                                                                edge="end"
+                                                                size="small"
+                                                                onClick={() => handleDeleteListItem(item.recordID)}
+                                                                aria-label="Delete item"
+                                                            >
+                                                                <CloseIcon fontSize="small" />
+                                                            </IconButton>
+                                                        ) : undefined
+                                                    }
+                                                    sx={{ pr: 5, alignItems: 'flex-start' }}
+                                                >
+                                                    <ListItemIcon sx={{ minWidth: 36, mt: 0.5 }}>
+                                                        <Checkbox
+                                                            edge="start"
+                                                            checked={true}
+                                                            onChange={() => handleToggleListItem(item.recordID)}
+                                                            size="small"
+                                                        />
+                                                    </ListItemIcon>
+                                                    <Typography
+                                                        variant="body2"
+                                                        sx={{
+                                                            textDecoration: 'line-through',
+                                                            color: 'text.secondary',
+                                                            flex: 1,
+                                                            py: 0.5,
+                                                            whiteSpace: 'pre-wrap',
+                                                            wordBreak: 'break-word',
+                                                        }}
+                                                    >
+                                                        {item.title}
+                                                    </Typography>
+                                                </ListItem>
+                                            ))}
+                                        </List>
+                                    </Collapse>
+                                </>
+                            )}
+                        </Box>
                     )}
                 </Box>
-            )}
 
+                {desktop && (
+                    <Box component="aside" aria-label="Note properties" sx={detailPanelSx}>
+                        <Typography component="h2" variant="subtitle1" sx={{ fontWeight: 700, mb: 2 }}>
+                            Note properties
+                        </Typography>
+                        {projectField}
+                        <Box component="dl" sx={{
+                            display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) auto', gap: 1,
+                            m: 0, mt: 2, pt: 2, borderTop: 1, borderColor: 'divider',
+                            '& dt': { color: 'text.secondary' }, '& dd': { m: 0, textAlign: 'right' },
+                            fontSize: 14,
+                        }}>
+                            <Box component="dt">Format</Box>
+                            <Box component="dd">{noteType === 'list' ? 'Checklist' : 'Markdown'}</Box>
+                            {createdDate && <><Box component="dt">Created</Box><Box component="dd">{createdDate}</Box></>}
+                            {noteType === 'list' && (
+                                <>
+                                    <Box component="dt">Completed</Box>
+                                    <Box component="dd">{currentListItems.filter(item => item.isCompleted).length} of {currentListItems.length}</Box>
+                                </>
+                            )}
+                            {(archived || pinned) && (
+                                <><Box component="dt">Status</Box><Box component="dd">{archived ? 'Archived' : 'Pinned'}</Box></>
+                            )}
+                        </Box>
+                        <SharingDetails creatorID={creatorID} recipients={isCreator ? shares : undefined} projectID={projectID} />
+                    </Box>
+                )}
+            </Box>
 
             {/* Share dialog — creator only */}
             {isCreator && (
