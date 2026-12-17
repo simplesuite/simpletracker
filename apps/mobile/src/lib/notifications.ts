@@ -312,7 +312,7 @@ export async function cancelLocalTaskNotifications(): Promise<void> {
     await AsyncStorage.removeItem(SCHEDULED_KEY);
 }
 
-type ReminderSpec = {
+export type ReminderSpec = {
     kind: ReminderKind;
     trigger: Record<string, unknown>;
 };
@@ -324,7 +324,7 @@ function dailyOverdueTrigger(triggerTypes: LocalNotificationApi['triggerTypes'],
     return { type: triggerTypes.CALENDAR, hour: time.hour, minute: time.minute, repeats: true };
 }
 
-function reminderSpecs(task: Task, now: number, triggerTypes: LocalNotificationApi['triggerTypes'], prefs: ReminderPreferences, time: ReminderTime): ReminderSpec[] {
+export function reminderSpecs(task: Task, now: number, triggerTypes: LocalNotificationApi['triggerTypes'], prefs: ReminderPreferences, time: ReminderTime): ReminderSpec[] {
     if (task.dueDate == null) return [];
 
     const due = new Date(task.dueDate);
