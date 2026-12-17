@@ -12,20 +12,25 @@ updates:
           - minor
           - patch
     ignore:
-      # Expo, React Native and their native modules are versioned together by the
-      # Expo SDK. Upgrade them as one planned change, not one package at a time.
+      # The mobile app's native stack is versioned as one set by the Expo SDK
+      # (the SDK pins the exact versions of these packages and of react). Move it
+      # with a planned SDK upgrade, tested on a device, not one package at a time.
       - dependency-name: "expo"
-        update-types: ["version-update:semver-major"]
       - dependency-name: "expo-*"
-        update-types: ["version-update:semver-major"]
       - dependency-name: "@expo/*"
-        update-types: ["version-update:semver-major"]
       - dependency-name: "react-native"
-        update-types: ["version-update:semver-major", "version-update:semver-minor"]
       - dependency-name: "react-native-*"
-        update-types: ["version-update:semver-major"]
       - dependency-name: "react"
-        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+      - dependency-name: "nativewind"
+      - dependency-name: "@react-navigation/*"
+
+      # Tailwind 4 is incompatible with nativewind 4, which needs Tailwind 3.
+      - dependency-name: "tailwindcss"
+        update-types: ["version-update:semver-major"]
+
+      # Match the Node version the project and CI run on (Node 22).
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
 
   - package-ecosystem: github-actions
     directory: /
