@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import { v4 as uuidv4 } from 'uuid';
-import { observe } from '@legendapp/state';
+import { observe, type Observable } from '@legendapp/state';
 import { getCurrentUserId } from '../runtime';
 import { syncedTable } from '../legend/syncedTable';
 import {
@@ -32,9 +32,17 @@ export interface CompleteTaskResult {
 // RLS returns own tasks + shared-project tasks, synced into tasks$. Subtasks are
 // their own collection. The bridge below projects these into Zustand state.
 
-export const tasks$ = syncedTable<Task>({
+export const tasks$: Observable<Record<string, Task>> = syncedTable<Task>({
     collection: 'tasks',
     persistName: 'st_tasks',
+    // A task saved into a project that another device has since deleted is kept:
+    // it is detached from the project and saved again, instead of being discarded.
+    onOrphaned: (input) => {
+        const record = tasks$[input.recordID];
+        if (!record?.peek?.()) return false;
+        record.assign({ projectID: null, updatedAt: Date.now() } as any);
+        return true;
+    },
 });
 
 export const subtasks$ = syncedTable<Subtask>({
@@ -94,6 +102,10 @@ function setTaskWriteError(set: (state: { error: string }) => void, action: stri
 }
 
 function findTask(id: string): Task | undefined {
+    // Read the live record first: the Zustand array is filled from it a frame
+    // later, and a stale copy must never be the base for a write.
+    const live = tasks$[id]?.peek?.() as Task | undefined;
+    if (live) return live;
     return useTaskStore.getState().tasks.find((t) => t.recordID === id);
 }
 
@@ -248,14 +260,16 @@ export const useTaskStore = create<TaskStore>((set, get) => ({
             return false;
         }
 
+        // Clear a leftover error first. The wait below reports any sync error, so
+        // an old failed read would otherwise make every later save look failed.
+        clearTaskSyncError();
         const pending = await waitForTaskWritesToSettle();
         if (!pending.saved) {
             setTaskWriteError(set, 'save task', pending);
             return false;
         }
 
-        clearTaskSyncError();
-        tasks$[id].set({ ...task, ...fields, updatedAt: Date.now() } as any);
+        tasks$[id].assign({ ...fields, updatedAt: Date.now() } as any);
         const saved = await waitForTaskWritesToSettle();
         if (!saved.saved) {
             setTaskWriteError(set, 'save task', saved);
@@ -286,7 +300,7 @@ export const useTaskStore = create<TaskStore>((set, get) => ({
         }
 
         const now = Date.now();
-        tasks$[id].set({ ...task, status: 'completed', completedAt: now, updatedAt: now } as any);
+        tasks$[id].assign({ status: 'completed', completedAt: now, updatedAt: now } as any);
         set({ error: null });
 
         // Spawn the next occurrence for a recurring task.
@@ -341,7 +355,7 @@ export const useTaskStore = create<TaskStore>((set, get) => ({
             return false;
         }
 
-        tasks$[id].set({ ...task, status: 'open', completedAt: null, updatedAt: Date.now() } as any);
+        tasks$[id].assign({ status: 'open', completedAt: null, updatedAt: Date.now() } as any);
         set({ error: null });
         return true;
     },
@@ -463,7 +477,7 @@ export const useTaskStore = create<TaskStore>((set, get) => ({
             return false;
         }
 
-        subtasks$[subtaskID].set({ ...found.subtask, title, updatedAt: Date.now() } as any);
+        subtasks$[subtaskID].assign({ title, updatedAt: Date.now() } as any);
         set({ error: null });
         return true;
     },

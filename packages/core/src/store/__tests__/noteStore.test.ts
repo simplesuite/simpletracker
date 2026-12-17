@@ -741,3 +741,47 @@ describe('list item ordering is deterministic on indexOrder ties', () => {
         expect(added!.indexOrder).toBe(1003);
     });
 });
+
+describe('note writes use the live record', () => {
+    const base = (overrides: Partial<Note> = {}): Note => ({
+        recordID: 'note-1',
+        creatorID: 'test-user-id-123',
+        title: 'Title',
+        body: 'Body',
+        createdAt: 1,
+        updatedAt: 1,
+        projectID: null,
+        archived: false,
+        pinned: false,
+        noteType: 'text',
+        ...overrides,
+    });
+
+    it('keeps both fields when two edits start at the same moment', async () => {
+        seedNotes([base()]);
+        const [first, second] = await Promise.all([
+            useNoteStore.getState().updateNote('note-1', { body: 'New body' }),
+            useNoteStore.getState().updateNote('note-1', { title: 'New title' }),
+        ]);
+        expect(first && second).toBe(true);
+        expect((notes$ as any)['note-1'].peek()).toMatchObject({ body: 'New body', title: 'New title' });
+    });
+
+    it('pinning does not undo a body edit made in the same moment', async () => {
+        seedNotes([base()]);
+        await Promise.all([
+            useNoteStore.getState().updateNote('note-1', { body: 'Edited' }),
+            useNoteStore.getState().togglePinNote('note-1'),
+        ]);
+        expect((notes$ as any)['note-1'].peek()).toMatchObject({ body: 'Edited', pinned: true });
+    });
+
+    it('adding a list item does not revert an in-flight body edit on the parent note', async () => {
+        seedNotes([base({ noteType: 'list' })]);
+        await Promise.all([
+            useNoteStore.getState().updateNote('note-1', { body: 'Edited' }),
+            useNoteStore.getState().addListItem('note-1', 'Milk'),
+        ]);
+        expect((notes$ as any)['note-1'].peek().body).toBe('Edited');
+    });
+});

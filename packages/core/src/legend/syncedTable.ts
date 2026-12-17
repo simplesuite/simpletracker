@@ -18,12 +18,79 @@ import { observable, type Observable } from '@legendapp/state';
 import { syncedSupabase } from '@legendapp/state/sync-plugins/supabase';
 import { syncEnabled$ } from './config';
 import { getSupabase, getPersistPlugin, getCurrentUserId } from '../runtime';
-import { shouldAbandonWrite } from './syncErrors';
+import { isDuplicateKeyViolation, isForeignKeyViolation, shouldAbandonWrite } from './syncErrors';
 import { useOfflineStore } from '../store/offlineStore';
 
+type PoisonHooks = {
+    /** Latest local copy of a row, so recovery saves current edits rather than the original create. */
+    getLatest?: (recordID: string) => Record<string, any> | undefined;
+    /**
+     * Called when a row was rejected because its project was deleted elsewhere.
+     * Return true if the row was detached from the deleted parent and will be
+     * saved again, so the user's work is kept.
+     */
+    onOrphaned?: (input: Record<string, any>) => boolean;
+};
+
+/** Stop the engine retrying a write and let it finish its bookkeeping. */
+function stopRetrying(params: any): void {
+    if (params.retry) params.retry.cancelRetry = true;
+    try {
+        params.setParams?.update?.({ value: {}, mode: 'merge', changes: [] });
+    } catch {
+        /* best-effort: worst case the pending counter stays up until reload */
+    }
+}
+
+/** Roll the device back to the server's state and record what was not saved. */
+function rollBackAndReport(collection: string, message: string, params: any, input: any): void {
+    try {
+        params.revert?.();
+    } catch {
+        /* best-effort */
+    }
+
+    const label = typeof input?.title === 'string' && input.title.trim()
+        ? `"${input.title.trim()}"`
+        : typeof input?.name === 'string' && input.name.trim()
+            ? `"${input.name.trim()}"`
+            : null;
+    const reason = isForeignKeyViolation(message)
+        ? `it belongs to something that was deleted on another device (${message})`
+        : message;
+    useOfflineStore.getState().addRejectedWrite({
+        collection,
+        recordID: input?.recordID ?? null,
+        action: String(params.source ?? 'set'),
+        message: label ? `${label}: ${reason}` : reason,
+    });
+}
+
 /**
- * Stop retrying a write the server will never accept, roll the device back to
- * the server's state, and record it so the UI can say what wasn't saved.
+ * The server already has a row with this id, so a create can never succeed.
+ * That is expected when an earlier attempt reached the server but its reply
+ * was lost: the right move is to save the local copy over it, not to discard
+ * the local copy. Returns false if the server refuses that too.
+ */
+async function saveOverExistingRow(collection: string, row: Record<string, any>): Promise<boolean> {
+    try {
+        const { error } = await getSupabase().from(collection).upsert(row, { onConflict: 'recordID' });
+        return !error;
+    } catch {
+        return false;
+    }
+}
+
+/**
+ * Stop retrying a write the server will never accept, and keep the user's work
+ * where it can be kept.
+ *
+ *  - Duplicate create: the row is already on the server (a lost reply), so save
+ *    the current local copy over it.
+ *  - Parent deleted elsewhere: when the row can live without the parent (a task
+ *    or note in a deleted project), detach it and save it again.
+ *  - Anything else the server will never accept: roll the device back to the
+ *    server's state and record it so the UI can say what wasn't saved.
  *
  * Each step leans on Legend-State v3 internals (verified against
  * 3.0.0-beta.48):
@@ -36,7 +103,7 @@ import { useOfflineStore } from '../store/offlineStore';
  *    it doesn't re-queue. The next full refresh then clears the leftover
  *    persisted pending entry, so the write doesn't replay on later launches.
  */
-function handlePoisonWrite(collection: string, message: string, params: any, input: any): void {
+export function handlePoisonWrite(collection: string, message: string, params: any, input: any, hooks: PoisonHooks = {}): void {
     if (!params) return;
     let isAuthenticated = false;
     try {
@@ -46,29 +113,32 @@ function handlePoisonWrite(collection: string, message: string, params: any, inp
     }
     if (!shouldAbandonWrite({ message, type: params.type, isAuthenticated })) return;
 
-    if (params.retry) params.retry.cancelRetry = true;
-    try {
-        params.setParams?.update?.({ value: {}, mode: 'merge', changes: [] });
-    } catch {
-        /* best-effort: worst case the pending counter stays up until reload */
-    }
-    try {
-        params.revert?.();
-    } catch {
-        /* best-effort */
+    const recordID = input?.recordID;
+
+    if (params.source === 'create' && recordID && isDuplicateKeyViolation(message)) {
+        stopRetrying(params);
+        const row = hooks.getLatest?.(recordID) ?? input;
+        void saveOverExistingRow(collection, row).then((saved) => {
+            if (!saved) rollBackAndReport(collection, message, params, input);
+        });
+        return;
     }
 
-    const label = typeof input?.title === 'string' && input.title.trim()
-        ? `"${input.title.trim()}"`
-        : typeof input?.name === 'string' && input.name.trim()
-            ? `"${input.name.trim()}"`
-            : null;
-    useOfflineStore.getState().addRejectedWrite({
-        collection,
-        recordID: input?.recordID ?? null,
-        action: String(params.source ?? 'set'),
-        message: label ? `${label}: ${message}` : message,
-    });
+    if (recordID && input?.projectID && isForeignKeyViolation(message)) {
+        let detached = false;
+        try {
+            detached = hooks.onOrphaned?.(input) === true;
+        } catch {
+            detached = false;
+        }
+        if (detached) {
+            stopRetrying(params);
+            return;
+        }
+    }
+
+    stopRetrying(params);
+    rollBackAndReport(collection, message, params, input);
 }
 
 export type SyncedActions = ('create' | 'read' | 'update' | 'delete')[];
@@ -88,6 +158,12 @@ export interface SyncedTableOptions {
      */
     filter?: (select: any) => any;
     /**
+     * For rows that can belong to a project: detach a row whose project was
+     * deleted on another device, so it is kept instead of discarded. Return true
+     * when the row was detached.
+     */
+    onOrphaned?: (input: Record<string, any>) => boolean;
+    /**
      * Which CRUD actions this collection supports. Defaults to all four.
      * Shared/read-only collections can narrow this.
      */
@@ -103,7 +179,7 @@ export interface SyncedTableOptions {
 export function syncedTable<TRow extends Record<string, any>>(
     options: SyncedTableOptions
 ): Observable<Record<string, TRow>> {
-    const { collection, persistName, filter, actions } = options;
+    const { collection, persistName, filter, actions, onOrphaned } = options;
 
     // Build the synced config lazily. Legend evaluates this function when the
     // observable is first activated (.get()), NOT at module load — so the
@@ -121,7 +197,10 @@ export function syncedTable<TRow extends Record<string, any>>(
                     recordID,
                     retryNum: params?.retry?.retryNum,
                 });
-                handlePoisonWrite(collection, message, params, input);
+                handlePoisonWrite(collection, message, params, input, {
+                    getLatest: (id) => (table$ as any)[id]?.peek?.(),
+                    onOrphaned,
+                });
             },
             // Only sync while authenticated; flipped by the auth flow.
             enabled: syncEnabled$,
@@ -152,7 +231,8 @@ export function syncedTable<TRow extends Record<string, any>>(
         } as any);
 
     // observable(() => syncedFn) defers construction to first activation.
-    return observable<Record<string, TRow>>(
+    const table$ = observable<Record<string, TRow>>(
         (() => makeSynced()) as any
     ) as Observable<Record<string, TRow>>;
+    return table$;
 }

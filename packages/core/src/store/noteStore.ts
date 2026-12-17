@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import { v4 as uuidv4 } from 'uuid';
-import { observe } from '@legendapp/state';
+import { observe, type Observable } from '@legendapp/state';
 import { getSupabase, getCurrentUserId } from '../runtime';
 import { syncedTable } from '../legend/syncedTable';
 import {
@@ -22,9 +22,17 @@ import type { Note, NoteShared, NoteListItem } from '../types/index';
 // into one observable and derive the notes/sharedNotes/archivedNotes buckets in
 // the bridge below. List items are their own collection.
 
-export const notes$ = syncedTable<Note>({
+export const notes$: Observable<Record<string, Note>> = syncedTable<Note>({
     collection: 'notes',
     persistName: 'st_notes',
+    // A note saved into a project that another device has since deleted is kept:
+    // it is detached from the project and saved again, instead of being discarded.
+    onOrphaned: (input) => {
+        const record = notes$[input.recordID];
+        if (!record?.peek?.()) return false;
+        record.assign({ projectID: null, updatedAt: Date.now() } as any);
+        return true;
+    },
 });
 
 export const noteListItems$ = syncedTable<NoteListItem>({
@@ -91,6 +99,10 @@ function noteIsShared(note: Note): boolean {
 
 /** Find a note across all local buckets. */
 function findNote(id: string): Note | undefined {
+    // Read the live record first: the Zustand buckets are filled from it a frame
+    // later, and a stale copy must never be the base for a write.
+    const live = notes$[id]?.peek?.() as Note | undefined;
+    if (live) return live;
     const s = useNoteStore.getState();
     return [...s.notes, ...s.sharedNotes, ...s.archivedNotes].find((n) => n.recordID === id);
 }
@@ -193,7 +205,7 @@ export const useNoteStore = create<NoteStore>((set, get) => ({
 
         const payload = { ...fields, updatedAt: Date.now() };
         clearSyncError(notes$);
-        notes$[id].set({ ...note, ...payload } as any);
+        notes$[id].assign(payload as any);
         const saved = await waitForNoteWritesToSettle();
         if (!saved.saved) {
             setNoteWriteError(set, 'save note', saved);
@@ -216,7 +228,7 @@ export const useNoteStore = create<NoteStore>((set, get) => ({
         }
 
         clearSyncError(notes$);
-        notes$[id].set({ ...note, pinned: !note.pinned, updatedAt: Date.now() } as any);
+        notes$[id].assign({ pinned: !note.pinned, updatedAt: Date.now() } as any);
         const saved = await waitForNoteWritesToSettle();
         if (!saved.saved) {
             setNoteWriteError(set, 'update note', saved);
@@ -239,7 +251,7 @@ export const useNoteStore = create<NoteStore>((set, get) => ({
         }
 
         clearSyncError(notes$);
-        notes$[id].set({ ...note, archived: true, updatedAt: Date.now() } as any);
+        notes$[id].assign({ archived: true, updatedAt: Date.now() } as any);
         const saved = await waitForNoteWritesToSettle();
         if (!saved.saved) {
             setNoteWriteError(set, 'archive note', saved);
@@ -262,7 +274,7 @@ export const useNoteStore = create<NoteStore>((set, get) => ({
         }
 
         clearSyncError(notes$);
-        notes$[id].set({ ...note, archived: false, updatedAt: Date.now() } as any);
+        notes$[id].assign({ archived: false, updatedAt: Date.now() } as any);
         const saved = await waitForNoteWritesToSettle();
         if (!saved.saved) {
             setNoteWriteError(set, 'unarchive note', saved);
@@ -452,7 +464,7 @@ export const useNoteStore = create<NoteStore>((set, get) => ({
 
         // Bump parent note's updatedAt
         if (parentNote) {
-            notes$[noteID].set({ ...parentNote, updatedAt: now } as any);
+            notes$[noteID].assign({ updatedAt: now } as any);
         }
 
         const saved = await waitForListItemWritesToSettle();
@@ -478,8 +490,7 @@ export const useNoteStore = create<NoteStore>((set, get) => ({
         }
 
         clearSyncError(noteListItems$);
-        noteListItems$[itemID].set({
-            ...item,
+        noteListItems$[itemID].assign({
             isCompleted: !item.isCompleted,
             updatedAt: Date.now(),
         } as any);
@@ -511,7 +522,7 @@ export const useNoteStore = create<NoteStore>((set, get) => ({
         }
 
         clearSyncError(noteListItems$);
-        noteListItems$[itemID].set({ ...item, title, updatedAt: Date.now() } as any);
+        noteListItems$[itemID].assign({ title, updatedAt: Date.now() } as any);
         const saved = await waitForListItemWritesToSettle();
         if (!saved.saved) {
             setNoteWriteError(set, 'update list item', saved);

@@ -54,6 +54,10 @@ function currentUserID(): string {
 }
 
 function findProject(id: string): Project | undefined {
+    // Read the live record first: the Zustand array is filled from it a frame
+    // later, and a stale copy must never be the base for a write.
+    const live = projects$[id]?.peek?.() as Project | undefined;
+    if (live) return live;
     return useProjectStore.getState().projects.find((p) => p.recordID === id);
 }
 
@@ -157,7 +161,7 @@ export const useProjectStore = create<ProjectStore>((set, get) => ({
         if (fields.description !== undefined) payload.description = fields.description.trim();
 
         clearSyncError(projects$);
-        projects$[id].set({ ...project, ...payload } as any);
+        projects$[id].assign(payload as any);
         const saved = await waitForProjectWritesToSettle();
         if (!saved.saved) {
             setProjectWriteError(set, 'save project', saved);

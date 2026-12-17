@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { syncState } from '@legendapp/state';
 import * as fc from 'fast-check';
 
 const TEST_USER_ID = 'test-user-id-12345';
@@ -422,6 +423,48 @@ describe('Property 12: Mutations Update Timestamp', () => {
 
     // Arbitrary for body updates
     const bodyArb = fc.string({ maxLength: 200 });
+
+    it('updateTask keeps every field when two edits start at the same moment', async () => {
+        resetStoreState();
+        const task = await useTaskStore.getState().createTask('Original');
+        const id = task!.recordID;
+
+        // Both calls read the task before either has written, which is what an
+        // autosave of the body racing a title edit looks like.
+        const [first, second] = await Promise.all([
+            useTaskStore.getState().updateTask(id, { body: 'new body' }),
+            useTaskStore.getState().updateTask(id, { title: 'New title' }),
+        ]);
+        expect(first && second).toBe(true);
+
+        const saved = (tasks$ as any)[id].peek();
+        expect(saved.body).toBe('new body');
+        expect(saved.title).toBe('New title');
+    });
+
+    it('updateTask is not blocked by an old sync error', async () => {
+        resetStoreState();
+        const task = await useTaskStore.getState().createTask('Original');
+        const id = task!.recordID;
+
+        // A failed background read leaves an error behind on the collection.
+        (syncState(tasks$ as any) as any).error.set(new Error('earlier read failed'));
+
+        expect(await useTaskStore.getState().updateTask(id, { title: 'Renamed' })).toBe(true);
+        expect((tasks$ as any)[id].peek().title).toBe('Renamed');
+    });
+
+    it('completeTask and reopenTask change only their own fields', async () => {
+        resetStoreState();
+        const task = await useTaskStore.getState().createTask('Original');
+        const id = task!.recordID;
+        await useTaskStore.getState().updateTask(id, { body: 'keep me' });
+
+        await useTaskStore.getState().completeTask(id);
+        expect((tasks$ as any)[id].peek()).toMatchObject({ status: 'completed', body: 'keep me' });
+        await useTaskStore.getState().reopenTask(id);
+        expect((tasks$ as any)[id].peek()).toMatchObject({ status: 'open', completedAt: null, body: 'keep me' });
+    });
 
     it('updateTask rejects an invalid repeat setting and leaves the task unchanged', async () => {
         resetStoreState();
