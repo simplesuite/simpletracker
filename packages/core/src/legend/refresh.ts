@@ -27,7 +27,7 @@ type SyncController = {
  * whose INSERT is still in flight. That is what made a new task disappear on
  * refresh. Bounded wait so a stuck upload can't hang refresh forever.
  */
-function waitForPendingSetsToDrain(observable: unknown, timeoutMs = 10000): Promise<void> {
+export function waitForPendingSetsToDrain(observable: unknown, timeoutMs = 10000): Promise<void> {
     const state = syncState(observable as any) as any;
     const pendingSets = state?.numPendingSets;
     if (!pendingSets || typeof pendingSets.peek !== 'function') return Promise.resolve();
@@ -87,7 +87,7 @@ export async function refreshAllData(): Promise<void> {
     );
 }
 
-function pendingSetCount(observable: unknown): number {
+export function pendingSetCount(observable: unknown): number {
     const state = syncState(observable as any) as any;
     return state?.numPendingSets?.peek?.() || 0;
 }

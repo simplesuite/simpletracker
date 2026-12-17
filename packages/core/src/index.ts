@@ -45,7 +45,8 @@ export {
     writeErrorMessage,
     type WriteResult,
 } from './legend/syncWrites';
-export { clearLocalData } from './legend/reset';
+export { clearLocalData, countUnsyncedChanges, syncBeforeSignOut } from './legend/reset';
+export type { ClearLocalDataResult } from './legend/reset';
 export { refreshAllData, refreshOnResume } from './legend/refresh';
 
 // Stores (Zustand facades over synced observables) + the observables themselves
