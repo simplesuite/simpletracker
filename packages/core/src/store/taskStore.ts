@@ -10,7 +10,7 @@ import {
     writeErrorMessage,
     type WriteResult,
 } from '../legend/syncWrites';
-import { validateTaskTitle, validateSubtaskTitle } from '../lib/validation';
+import { validateTaskTitle, validateSubtaskTitle, validateRecurrence } from '../lib/validation';
 import { spawnRecurringTask } from '../lib/recurrence';
 import { isTaskSharedLocally } from '../lib/sharing';
 import { useOfflineStore } from './offlineStore';
@@ -226,6 +226,21 @@ export const useTaskStore = create<TaskStore>((set, get) => ({
         if (!task) {
             set({ error: 'Task not found' });
             return false;
+        }
+
+        // Check the recurrence the task will have after this update, so a bad
+        // interval or unit can never be saved on a repeating task.
+        const touchesRecurrence = 'isRecurring' in fields || 'recurrenceInterval' in fields || 'recurrenceUnit' in fields;
+        const nextRecurring = fields.isRecurring ?? task.isRecurring;
+        if (touchesRecurrence && nextRecurring) {
+            const recurrence = validateRecurrence(
+                'recurrenceInterval' in fields ? fields.recurrenceInterval : task.recurrenceInterval,
+                'recurrenceUnit' in fields ? fields.recurrenceUnit : task.recurrenceUnit,
+            );
+            if (!recurrence.valid) {
+                set({ error: recurrence.error || 'Invalid repeat setting' });
+                return false;
+            }
         }
 
         if (checkTaskIsShared(task, currentUserID()) && !useOfflineStore.getState().isOnline) {
