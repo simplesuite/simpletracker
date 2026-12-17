@@ -4,31 +4,35 @@ Thanks for your interest in contributing! This document covers the basics for ge
 
 ## Getting Started
 
-1. Fork the repository and clone your fork
-2. Install dependencies: `npm install`
-3. Start the dev server: `npm run dev`
-4. Run tests: `npm test`
-5. Build for production: `npm run build`
+simpleTracker is a pnpm monorepo: the web app is in `apps/web`, the Expo / React Native app is in `apps/mobile`, and shared code is in `packages/core` and `packages/ui`.
 
-You'll need Node.js 18+ and npm installed.
+1. Fork the repository and clone your fork
+2. Install dependencies from the repo root: `pnpm install`
+3. Start the web dev server: `pnpm web`
+4. Run tests: `pnpm test`
+5. Type-check: `pnpm typecheck`
+6. Build the web app for production: `pnpm web:build`
+
+You'll need Node.js 22 and [pnpm](https://pnpm.io/installation). See the README for mobile development.
 
 ## Development Workflow
 
-1. Create a branch from `main` for your work
+1. Create a branch from `master` for your work
 2. Make your changes, keeping commits focused and well-described
-3. Run `npm test` to make sure existing tests pass
-4. If you're adding new logic in `src/lib/`, add tests alongside it in `src/lib/__tests__/`
-5. Run `npm run build` to verify production builds succeed
-6. Open a pull request against `main`
+3. Run `pnpm test` and `pnpm typecheck` to make sure they pass
+4. If you're adding new logic in `packages/core/src/lib/`, add tests alongside it in `packages/core/src/lib/__tests__/`
+5. Run `pnpm web:build` to verify the production build succeeds
+6. Open a pull request against `master`
 
 ## Project Conventions
 
 - **TypeScript** — All source files use TypeScript. Avoid `any` where possible.
 - **React** — Functional components with hooks only. No class components.
-- **State** — Zustand stores in `src/store/`. Keep store logic out of components.
-- **UI** — MUI (Material UI) components. Follow existing patterns for styling with `sx` prop.
-- **Offline-first** — Non-shared mutations go through the offline queue (`src/lib/offlineQueue.ts`). Shared items require connectivity.
-- **Validation** — Input validation lives in `src/lib/validation.ts`. Use it in both UI and store layers.
+- **Shared code** — Logic used by both web and mobile (stores, types, validation, sharing, recurrence, CSV) lives in `packages/core`. Keep platform-specific code in `apps/web` or `apps/mobile`.
+- **State** — Zustand stores live in `packages/core/src/store/` (notes, tasks, projects, offline) and `apps/web/src/store/` (web-only UI state). Keep store logic out of components.
+- **UI** — MUI (Material UI) components on web. Follow existing patterns for styling with the `sx` prop.
+- **Offline-first** — Non-shared mutations go through the offline queue (`packages/core/src/store/offlineStore.ts`). Shared items require connectivity.
+- **Validation** — Input validation lives in `packages/core/src/lib/validation.ts`. Use it in both UI and store layers.
 - **Testing** — Vitest with happy-dom. Property-based tests use fast-check. Tests live in `__tests__/` directories next to the code they test.
 
 ## What to Contribute
