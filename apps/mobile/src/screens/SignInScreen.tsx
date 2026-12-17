@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Alert, KeyboardAvoidingView, Platform, ScrollView, View } from 'react-native';
 import { Button, Card, Dialog, Text, TextField, getUiTheme } from '@simpletracker/ui';
+import { checkBackendReachable, validateBackendKey, validateBackendUrl } from '@simpletracker/core';
 import { PRODUCTION_URL, supabase, SUPABASE_URL } from '../lib/supabase';
 import { resetBackendConfig, saveBackendConfig } from '../lib/backendConfig';
 import { useThemeStore } from '../store/themeStore';
@@ -37,26 +38,38 @@ export function SignInScreen({ navigation }: { navigation: any }) {
     };
 
     const saveBackend = async () => {
-        const url = backendUrl.trim().replace(/\/$/, '');
-        const key = backendKey.trim();
-        if (!/^https:\/\//i.test(url) || key.length < 20) {
-            setError('Enter a valid HTTPS self-hosted Supabase URL and anon key.');
+        const urlCheck = validateBackendUrl(backendUrl);
+        if (!urlCheck.valid) {
+            setError(urlCheck.error);
+            return;
+        }
+        const keyCheck = validateBackendKey(backendKey);
+        if (!keyCheck.valid) {
+            setError(keyCheck.error);
             return;
         }
         setBackendSaving(true);
         setError(null);
         try {
-            await saveBackendConfig({ url, anonKey: key });
+            const reachable = await checkBackendReachable(urlCheck.url, keyCheck.key);
+            if (!reachable.ok) {
+                setError(urlCheck.isHttp
+                    ? `${reachable.error} Android and iOS may also block plain http addresses; use an https address if the server is correct.`
+                    : reachable.error);
+                return;
+            }
+            await saveBackendConfig({ url: urlCheck.url, anonKey: keyCheck.key });
             setUsingCustomBackend(true);
             setBackendDialogOpen(false);
             setBackendKey('');
-            setNotice('Custom backend saved. Restart the app to apply it.');
+            setNotice('Custom backend saved. Close and reopen the app to apply it.');
         } catch {
             setError('Unable to save the backend configuration.');
         } finally {
             setBackendSaving(false);
         }
     };
+
 
     const resetBackend = () => {
         Alert.alert('Use production backend?', 'This removes the custom backend setting and applies production on the next app launch.', [
@@ -156,8 +169,9 @@ export function SignInScreen({ navigation }: { navigation: any }) {
                 </>}
             >
                 <Text variant="bodySmall" className="mb-3" style={{ color: theme.onSurfaceVariant }}>
-                    Production is used by default. Configure a self-hosted backend only if needed. Changes apply after restarting the app.
+                    Production is used by default. Configure a self-hosted backend only if needed. Changes apply after closing and reopening the app.
                 </Text>
+                {error ? <Text variant="bodySmall" className="mb-3" style={{ color: theme.error }}>{error}</Text> : null}
                 <TextField
                     label="Self-hosted Supabase URL"
                     placeholder="https://your-server.example.com"

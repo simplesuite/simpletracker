@@ -28,6 +28,7 @@ export type {
 
 // Pure logic
 export * from './lib/validation';
+export * from './lib/backendConfig';
 export * from './lib/recurrence';
 export * from './lib/networkUtils';
 export * from './lib/sharing';
