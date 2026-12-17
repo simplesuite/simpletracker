@@ -168,3 +168,61 @@ describe('spawnRecurringTask', () => {
         expect(a.subtasks[0].recordID).not.toBe(a.subtasks[1].recordID);
     });
 });
+
+// Expected dates below are written out by hand rather than recomputed with dayjs,
+// so these tests can fail if the maths is wrong. The suite runs in
+// America/New_York (see test/global-setup.ts).
+describe('calculateNextDueDate with fixed dates', () => {
+    const local = (y: number, m: number, d: number, h = 0, min = 0) => new Date(y, m - 1, d, h, min).getTime();
+    const parts = (ms: number) => { const d = new Date(ms); return [d.getFullYear(), d.getMonth() + 1, d.getDate(), d.getHours(), d.getMinutes()]; };
+
+    it('clamps a month-end due date to the end of a shorter month', () => {
+        expect(parts(calculateNextDueDate('due_date', local(2026, 1, 31, 9), 0, 1, 'months'))).toEqual([2026, 2, 28, 9, 0]);
+        // 2028 is a leap year.
+        expect(parts(calculateNextDueDate('due_date', local(2028, 1, 31, 9), 0, 1, 'months'))).toEqual([2028, 2, 29, 9, 0]);
+    });
+
+    it('rolls over the year boundary', () => {
+        expect(parts(calculateNextDueDate('due_date', local(2026, 12, 15, 9), 0, 2, 'months'))).toEqual([2027, 2, 15, 9, 0]);
+    });
+
+    it('keeps the wall-clock time across the spring-forward day (days and weeks)', () => {
+        // 2026-03-08 has only 23 hours, but "1 day later" is still 09:00 local time.
+        expect(parts(calculateNextDueDate('due_date', local(2026, 3, 7, 9), 0, 1, 'days'))).toEqual([2026, 3, 8, 9, 0]);
+        expect(parts(calculateNextDueDate('due_date', local(2026, 3, 4, 9), 0, 1, 'weeks'))).toEqual([2026, 3, 11, 9, 0]);
+    });
+
+    it('keeps the wall-clock time across the fall-back day', () => {
+        // 2026-11-01 has 25 hours.
+        expect(parts(calculateNextDueDate('due_date', local(2026, 10, 31, 9), 0, 1, 'days'))).toEqual([2026, 11, 1, 9, 0]);
+    });
+
+    it('adds exact elapsed time for hours and minutes', () => {
+        const before = local(2026, 3, 7, 9);
+        expect(calculateNextDueDate('due_date', before, 0, 24, 'hours') - before).toBe(24 * 60 * 60 * 1000);
+        expect(calculateNextDueDate('due_date', before, 0, 90, 'minutes') - before).toBe(90 * 60 * 1000);
+    });
+
+    it('anchors to the completion time for "completed_date"', () => {
+        expect(parts(calculateNextDueDate('completed_date', local(2026, 1, 1, 9), local(2026, 2, 10, 15, 30), 1, 'weeks'))).toEqual([2026, 2, 17, 15, 30]);
+    });
+
+    it('falls back to the completion time when there is no due date', () => {
+        expect(parts(calculateNextDueDate('due_date', null, local(2026, 2, 10, 15, 30), 3, 'days'))).toEqual([2026, 2, 13, 15, 30]);
+    });
+
+    // Known limitations, recorded so a change in behaviour is a deliberate decision.
+    it('drifts off the 31st after a short month because only the previous due date is known', () => {
+        const feb = calculateNextDueDate('due_date', local(2026, 1, 31, 9), 0, 1, 'months');
+        const mar = calculateNextDueDate('due_date', feb, 0, 1, 'months');
+        expect(parts(mar)).toEqual([2026, 3, 28, 9, 0]);
+    });
+
+    it('can produce a due date that is already in the past when a task is completed late', () => {
+        const due = local(2026, 3, 1, 9);
+        const completed = local(2026, 3, 22, 9);
+        const next = calculateNextDueDate('due_date', due, completed, 1, 'weeks');
+        expect(parts(next)).toEqual([2026, 3, 8, 9, 0]);
+        expect(next).toBeLessThan(completed);
+    });
+});

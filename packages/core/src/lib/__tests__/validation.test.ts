@@ -5,6 +5,7 @@ import {
     validateSubtaskTitle,
     validateProjectName,
     validateNoteBody,
+    validateRecurrence,
 } from '../validation';
 
 describe('validateNoteTitle', () => {
@@ -148,5 +149,22 @@ describe('validateNoteBody', () => {
     it('validates based on trimmed length', () => {
         const body = ' '.repeat(200000);
         expect(validateNoteBody(body)).toEqual({ valid: true });
+    });
+});
+
+describe('validateRecurrence', () => {
+    it('accepts whole intervals from 1 to 1000 with a known unit', () => {
+        for (const unit of ['minutes', 'hours', 'days', 'weeks', 'months']) {
+            expect(validateRecurrence(1, unit).valid).toBe(true);
+        }
+        expect(validateRecurrence(1000, 'days').valid).toBe(true);
+    });
+
+    it.each([0, -1, 1.5, 1001, Number.NaN, Number.POSITIVE_INFINITY, '3', null, undefined])('rejects the interval %p', (interval) => {
+        expect(validateRecurrence(interval, 'days').valid).toBe(false);
+    });
+
+    it.each(['', 'year', 'DAYS', 3, null, undefined])('rejects the unit %p', (unit) => {
+        expect(validateRecurrence(1, unit).valid).toBe(false);
     });
 });
