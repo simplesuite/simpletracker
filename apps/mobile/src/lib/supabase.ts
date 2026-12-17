@@ -47,4 +47,18 @@ export async function initializeSupabase(): Promise<void> {
     }
 }
 
+/**
+ * Remove the saved sign-in from this device. supabase-js keeps it under
+ * `sb-<project>-auth-token`; deleting it makes sure a failed network sign-out
+ * (for example while offline) cannot leave the user signed in at next launch.
+ */
+export async function clearStoredSession(): Promise<void> {
+    try {
+        const project = new URL(SUPABASE_URL).hostname.split('.')[0];
+        await AsyncStorage.removeItem(`sb-${project}-auth-token`);
+    } catch {
+        // Nothing to remove if the URL cannot be parsed.
+    }
+}
+
 export { CONFIG_STORAGE_KEY };

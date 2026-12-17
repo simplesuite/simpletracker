@@ -19,7 +19,7 @@ import StarIcon from '@mui/icons-material/Star';
 import ManageAccountsIcon from '@mui/icons-material/ManageAccounts';
 import Chip from '@mui/material/Chip';
 import { supabase, getSupabaseStorageKey } from "../lib/supabase";
-import { clearLocalData, toCsv } from '@simpletracker/core';
+import { clearLocalData, syncBeforeSignOut, toCsv } from '@simpletracker/core';
 import { redirectToCheckout, redirectToBillingPortal, useEntitlement } from "../lib/checkout";
 import ContentCopyIcon from '@mui/icons-material/ContentCopy';
 import QrCodeIcon from '@mui/icons-material/QrCode';
@@ -262,18 +262,53 @@ export default function SettingsPage() {
         }
     };
 
-    async function supaLogOut() {
-        // Wipe local synced data so the next user on this device doesn't see it.
-        try { await clearLocalData(); } catch { /* best-effort */ }
+    // Sign-out wipes this browser's copy of the synced data. Changes that have not
+    // reached the server yet would be lost with it, so try to upload them first
+    // and ask before discarding any that remain.
+    const [signingOut, setSigningOut] = React.useState(false);
+    const [unsyncedCount, setUnsyncedCount] = React.useState(0);
+    const [discardOpen, setDiscardOpen] = React.useState(false);
+
+    async function finishSignOut() {
+        const result = await clearLocalData();
+        if (!result.cleared) {
+            setSnackSev('warning');
+            setSnackText('Some data could not be cleared from this browser.');
+            setSnackOpen(true);
+        }
         try { await supabase.auth.signOut(); } catch { /* ignore network errors */ }
         // Always clear local session so logout works even when offline
         localStorage.removeItem(getSupabaseStorageKey());
+        navigate("/login", { replace: true });
     }
 
     React.useEffect(() => { setSlideCheck(currentTheme === 'dark'); }, [currentTheme]);
 
     const navigate = useNavigate();
-    const fnLogout = () => { supaLogOut(); navigate("/login", { replace: true }); };
+    const fnLogout = async () => {
+        if (signingOut) return;
+        setSigningOut(true);
+        try {
+            const remaining = await syncBeforeSignOut();
+            if (remaining > 0) {
+                setUnsyncedCount(remaining);
+                setDiscardOpen(true);
+                return;
+            }
+            await finishSignOut();
+        } finally {
+            setSigningOut(false);
+        }
+    };
+    const confirmDiscardAndSignOut = async () => {
+        setDiscardOpen(false);
+        setSigningOut(true);
+        try {
+            await finishSignOut();
+        } finally {
+            setSigningOut(false);
+        }
+    };
 
     const copyUserID = async () => {
         await navigator.clipboard.writeText(currentUserDetails.recordID)
@@ -361,10 +396,11 @@ export default function SettingsPage() {
                             <Button
                                 variant="outlined" startIcon={<LogoutIcon />}
                                 onClick={fnLogout}
+                                disabled={signingOut}
                                 color="error"
                                 sx={{ textTransform: 'none', borderRadius: 2, flex: 1 }}
                             >
-                                Log Out
+                                {signingOut ? 'Syncing…' : 'Log Out'}
                             </Button>
                         </Stack>
                     </Paper>
@@ -581,13 +617,28 @@ export default function SettingsPage() {
             </Box>
 
             <ChangePassword />
+            <Dialog open={discardOpen} onClose={() => setDiscardOpen(false)} slotProps={{ paper: bigger ? dialogPaperStyles : undefined }}>
+                <DialogTitle>Changes not synced</DialogTitle>
+                <DialogContent>
+                    <Typography>
+                        {unsyncedCount === 1
+                            ? '1 change has not reached the server yet.'
+                            : `${unsyncedCount} changes have not reached the server yet.`}
+                        {' '}Logging out now will lose {unsyncedCount === 1 ? 'it' : 'them'}. Stay signed in and reconnect to keep your changes.
+                    </Typography>
+                </DialogContent>
+                <DialogActions>
+                    <Button onClick={() => setDiscardOpen(false)}>Stay signed in</Button>
+                    <Button color="error" onClick={confirmDiscardAndSignOut}>Log out and lose changes</Button>
+                </DialogActions>
+            </Dialog>
             <Dialog
                 open={qrOpen}
                 onClose={() => setQrOpen(false)}
                 fullScreen={!bigger}
                 slotProps={{ paper: bigger ? dialogPaperStyles : undefined }}
             >
-                <Box sx={{ bgcolor: 'background.paper', height: '100%' }} component="form" onSubmit={() => { copyUserID(); setQrOpen(false); }}>
+                <Box sx={{ bgcolor: 'background.paper', height: '100%' }} component="form" onSubmit={(event) => { event.preventDefault(); copyUserID(); setQrOpen(false); }}>
                     <DialogTitle sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                         My User ID<IconButton onClick={() => setQrOpen(false)}><CloseIcon /></IconButton>
                     </DialogTitle>

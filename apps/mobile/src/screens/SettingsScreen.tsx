@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, Linking, Platform, ScrollView, Share, Switch, View } from 'react-native';
+import { ActivityIndicator, Alert, Linking, Platform, ScrollView, Share, Switch, View } from 'react-native';
 import { useBottomTabBarHeight } from '@react-navigation/bottom-tabs';
 import { useFocusEffect } from '@react-navigation/native';
 import DateTimePicker from '@expo/ui/community/datetime-picker';
@@ -9,9 +9,9 @@ import * as Sharing from 'expo-sharing';
 import QRCode from 'react-native-qrcode-svg';
 import { Button, Card, Dialog, Divider, Pill, Radio, Snackbar, Text, TextField, getUiTheme } from '@simpletracker/ui';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
-import { clearLocalData, toCsv, useNoteStore, useProjectStore, useTaskStore } from '@simpletracker/core';
+import { clearLocalData, syncBeforeSignOut, toCsv, useNoteStore, useProjectStore, useTaskStore } from '@simpletracker/core';
 import type { Note, Project, Task } from '@simpletracker/core';
-import { supabase } from '../lib/supabase';
+import { clearStoredSession, supabase } from '../lib/supabase';
 import { useAuthStore } from '../store/authStore';
 import { useThemeStore } from '../store/themeStore';
 import { useEntitlement, redirectToBillingPortal, redirectToCheckout } from '../lib/entitlement';
@@ -128,9 +128,41 @@ export function SettingsScreen() {
         return () => { active = false; };
     }, []));
 
+    const [signingOut, setSigningOut] = useState(false);
+
+    const finishSignOut = async () => {
+        const result = await clearLocalData();
+        if (!result.cleared) setStatusMessage('Some data could not be cleared from this device.');
+        // 'local' ends this device's session without needing the network.
+        try { await supabase.auth.signOut({ scope: 'local' }); } catch { /* best effort */ }
+        await clearStoredSession();
+        // Make sure the app leaves the signed-in screens even if the call above failed.
+        useAuthStore.getState().setSession(null);
+    };
+
+    // Signing out wipes this device's copy of the synced data, which would lose
+    // changes that have not reached the server yet. Try to upload them first and
+    // ask before discarding any that remain.
     const signOut = async () => {
-        try { await clearLocalData(); } catch { /* best effort */ }
-        try { await supabase.auth.signOut(); } catch { /* best effort */ }
+        if (signingOut) return;
+        setSigningOut(true);
+        try {
+            const remaining = await syncBeforeSignOut();
+            if (remaining === 0) {
+                await finishSignOut();
+                return;
+            }
+            Alert.alert(
+                'Changes not synced',
+                `${remaining === 1 ? '1 change has' : `${remaining} changes have`} not reached the server yet. Signing out now will lose ${remaining === 1 ? 'it' : 'them'}. Stay signed in and reconnect to keep your changes.`,
+                [
+                    { text: 'Stay signed in', style: 'cancel' },
+                    { text: 'Sign out and lose changes', style: 'destructive', onPress: () => { void finishSignOut(); } },
+                ],
+            );
+        } finally {
+            setSigningOut(false);
+        }
     };
 
     const shareText = async (message: string, successMessage: string) => {
@@ -318,7 +350,7 @@ export function SettingsScreen() {
                     <View className="gap-2"><Button variant="outlined" compact icon={<MaterialCommunityIcons name="book-open-outline" size={18} color={theme.primary} />} onPress={() => openSupportLink(guidesUrl)}>Guides</Button><Button variant="outlined" compact icon={<MaterialCommunityIcons name="bug-outline" size={18} color={theme.primary} />} onPress={() => openSupportLink(bugUrl)}>Report a bug / Suggest a Feature</Button><Button variant="tonal" compact icon={<MaterialCommunityIcons name="share-variant-outline" size={18} color={theme.primary} />} onPress={() => shareText(`Try SimpleTracker: ${appUrl}`, 'App link ready to share.')}>Share app link</Button></View>
                 </Card>
 
-                <View className="mt-1 flex-row items-center justify-between gap-3 rounded-3xl border p-4" style={{ backgroundColor: theme.errorContainer, borderColor: theme.error }}><View className="min-w-0 flex-1 gap-1"><Text variant="title">Sign out</Text><Text variant="bodySmall" style={{ color: theme.onErrorContainer }}>Local synced data will be cleared from this device.</Text></View><Button variant="outlined" compact icon={<MaterialCommunityIcons name="logout" size={18} color={theme.error} />} textClassName="text-error dark:text-error-dark" className="border-error dark:border-error-dark" onPress={signOut}>Sign out</Button></View>
+                <View className="mt-1 flex-row items-center justify-between gap-3 rounded-3xl border p-4" style={{ backgroundColor: theme.errorContainer, borderColor: theme.error }}><View className="min-w-0 flex-1 gap-1"><Text variant="title">Sign out</Text><Text variant="bodySmall" style={{ color: theme.onErrorContainer }}>Local synced data will be cleared from this device.</Text></View><Button variant="outlined" compact icon={<MaterialCommunityIcons name="logout" size={18} color={theme.error} />} textClassName="text-error dark:text-error-dark" className="border-error dark:border-error-dark" onPress={signOut} disabled={signingOut}>{signingOut ? 'Syncing…' : 'Sign out'}</Button></View>
                 <Divider className="mt-2" /><Text variant="bodySmall" className="mb-2 text-center">Theme preferences are saved on this device.</Text>
             </ScrollView>
 
