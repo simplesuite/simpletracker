@@ -28,6 +28,16 @@ const CONSTRAINT_PATTERNS: RegExp[] = [
 // request runs as anon and trips the same policy, and that heals on re-auth.
 const RLS_PATTERNS: RegExp[] = [/violates row-level security/i, /permission denied/i];
 
+/** The row already exists on the server (for example an earlier attempt landed but its reply was lost). */
+export function isDuplicateKeyViolation(message: string): boolean {
+    return /duplicate key value/i.test(message) || /violates unique constraint/i.test(message);
+}
+
+/** The row points at a parent (project, task, note) that no longer exists on the server. */
+export function isForeignKeyViolation(message: string): boolean {
+    return /violates foreign key constraint/i.test(message);
+}
+
 export type SyncErrorKind = 'constraint' | 'access-denied' | 'transient';
 
 export function classifySyncError(message: string): SyncErrorKind {
