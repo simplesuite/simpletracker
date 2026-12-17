@@ -20,11 +20,12 @@ const expo = vi.hoisted(() => ({
     scheduled: [] as Array<{ content: { title: string; data: Record<string, string> }; trigger: Record<string, unknown> }>,
     cancelAll: 0,
     granted: true,
+    canAskAgain: true,
 }));
 
 vi.mock('expo-notifications/build/NotificationsHandler', () => ({ setNotificationHandler: vi.fn() }));
 vi.mock('expo-notifications/build/NotificationPermissions', () => ({
-    getPermissionsAsync: async () => ({ granted: expo.granted }),
+    getPermissionsAsync: async () => ({ granted: expo.granted, canAskAgain: expo.canAskAgain }),
     requestPermissionsAsync: async () => ({ granted: expo.granted }),
 }));
 vi.mock('expo-notifications/build/setNotificationChannelAsync', () => ({ setNotificationChannelAsync: async () => undefined }));
@@ -70,6 +71,7 @@ beforeEach(async () => {
     expo.scheduled.length = 0;
     expo.cancelAll = 0;
     expo.granted = true;
+    expo.canAskAgain = true;
     platform.OS = 'android';
     // The module keeps state (API promise, Android channel flag, sync queue), so load a fresh copy.
     vi.resetModules();
@@ -85,12 +87,11 @@ describe('reminderSpecs', () => {
         expect(notifications.reminderSpecs(task(Number.NaN), local(2026, 6, 1), triggerTypes, ALL_ON, NINE_AM)).toEqual([]);
     });
 
-    it('schedules a day-of reminder and the first overdue reminder for a future date-only task', () => {
+    it('schedules only a day-of reminder for a future date-only task', () => {
         const specs = notifications.reminderSpecs(task(local(2026, 6, 10)), local(2026, 6, 1, 12), triggerTypes, ALL_ON, NINE_AM);
-        expect(specs.map((s) => s.kind)).toEqual(['day_of', 'overdue_daily']);
+        expect(specs.map((s) => s.kind)).toEqual(['day_of']);
         expect(specs[0].trigger).toEqual({ type: 'date', date: new Date(local(2026, 6, 10, 9)) });
-        // Overdue reminders start the morning after the due date.
-        expect(specs[1].trigger).toEqual({ type: 'date', date: new Date(local(2026, 6, 11, 9)) });
+        expect(specs[0].at).toBe(local(2026, 6, 10, 9));
     });
 
     it('adds a 15 minute warning for a task with a due time', () => {
@@ -102,18 +103,11 @@ describe('reminderSpecs', () => {
 
     it('skips a day-of reminder whose time has already passed today', () => {
         const specs = notifications.reminderSpecs(task(local(2026, 6, 10)), local(2026, 6, 10, 10), triggerTypes, ALL_ON, NINE_AM);
-        expect(specs.map((s) => s.kind)).toEqual(['overdue_daily']);
+        expect(specs).toEqual([]);
     });
 
-    it('uses a repeating daily trigger once a task is overdue (Android)', () => {
-        const specs = notifications.reminderSpecs(task(local(2026, 6, 1)), local(2026, 6, 10, 12), triggerTypes, ALL_ON, NINE_AM);
-        expect(specs).toEqual([{ kind: 'overdue_daily', trigger: { type: 'daily', hour: 9, minute: 0 } }]);
-    });
-
-    it('uses a repeating calendar trigger once a task is overdue (iOS)', () => {
-        platform.OS = 'ios';
-        const specs = notifications.reminderSpecs(task(local(2026, 6, 1)), local(2026, 6, 10, 12), triggerTypes, ALL_ON, NINE_AM);
-        expect(specs).toEqual([{ kind: 'overdue_daily', trigger: { type: 'calendar', hour: 9, minute: 0, repeats: true } }]);
+    it('makes no per-task reminders for an overdue task', () => {
+        expect(notifications.reminderSpecs(task(local(2026, 6, 1)), local(2026, 6, 10, 12), triggerTypes, ALL_ON, NINE_AM)).toEqual([]);
     });
 
     it('makes nothing when every reminder kind is off', () => {
@@ -131,8 +125,6 @@ describe('reminderSpecs', () => {
         const specs = notifications.reminderSpecs(task(local(2026, 3, 8)), local(2026, 3, 1), triggerTypes, ALL_ON, NINE_AM);
         const dayOf = (specs[0].trigger as { date: Date }).date;
         expect([dayOf.getFullYear(), dayOf.getMonth(), dayOf.getDate(), dayOf.getHours()]).toEqual([2026, 2, 8, 9]);
-        const overdue = (specs[1].trigger as { date: Date }).date;
-        expect([overdue.getMonth(), overdue.getDate(), overdue.getHours()]).toEqual([2, 9, 9]);
     });
 
     it('keeps the reminder at 9:00 local time on the fall-back day', () => {
@@ -221,5 +213,114 @@ describe('syncLocalTaskNotifications', () => {
         expect([...ids]).toEqual(['c']);
         // First run plus one trailing run, not one run per call.
         expect(expo.cancelAll).toBe(2);
+    });
+});
+
+describe('overdue summary', () => {
+    const now = local(2026, 6, 10, 12);
+    const overdue = (id: string, day = 1) => task(local(2026, 6, day), { recordID: id });
+
+    it('counts open tasks due before today only', () => {
+        const tasks = [
+            overdue('a'),
+            overdue('b', 9),
+            task(local(2026, 6, 10), { recordID: 'today' }),
+            task(local(2026, 6, 20), { recordID: 'future' }),
+            task(null, { recordID: 'none' }),
+            task(local(2026, 6, 1), { recordID: 'done', status: 'completed' as Task['status'] }),
+        ];
+        expect(notifications.countOverdueTasks(tasks, now)).toBe(2);
+    });
+
+    it('uses singular and plural wording', () => {
+        expect(notifications.overdueSummaryBody(1)).toBe('You have 1 overdue task');
+        expect(notifications.overdueSummaryBody(20)).toBe('You have 20 overdue tasks');
+    });
+
+    it('builds one daily trigger for many overdue tasks', () => {
+        const spec = notifications.overdueSummarySpec([overdue('a'), overdue('b'), overdue('c')], now, triggerTypes, ALL_ON, NINE_AM);
+        expect(spec).toEqual({ count: 3, trigger: { type: 'daily', hour: 9, minute: 0 } });
+    });
+
+    it('returns null when nothing is overdue', () => {
+        expect(notifications.overdueSummarySpec([task(local(2026, 6, 20))], now, triggerTypes, ALL_ON, NINE_AM)).toBeNull();
+    });
+
+    it('returns null when the overdue preference is off', () => {
+        const prefs = { ...ALL_ON, overdue_daily: false };
+        expect(notifications.overdueSummarySpec([overdue('a')], now, triggerTypes, prefs, NINE_AM)).toBeNull();
+    });
+
+    it('schedules a single summary notification for 20 overdue tasks when syncing', async () => {
+        storage.set('simpletracker.notifications.enabled', 'true');
+        const tasks = Array.from({ length: 20 }, (_, i) => task(Date.now() - (i + 2) * 24 * 60 * 60 * 1000, { recordID: `o${i}` }));
+        await notifications.syncLocalTaskNotifications(tasks);
+        expect(expo.scheduled).toHaveLength(1);
+        expect(expo.scheduled[0].content).toMatchObject({ title: 'Tasks overdue', body: 'You have 20 overdue tasks' });
+    });
+
+    it('schedules no summary when the overdue preference is off', async () => {
+        storage.set('simpletracker.notifications.enabled', 'true');
+        storage.set('simpletracker.notifications.kinds', JSON.stringify({ overdue_daily: false }));
+        await notifications.syncLocalTaskNotifications([task(Date.now() - 3 * 24 * 60 * 60 * 1000)]);
+        expect(expo.scheduled).toHaveLength(0);
+    });
+});
+
+describe('iOS notification cap', () => {
+    // Date-only (midnight) due dates produce exactly one day-of reminder each.
+    const futureMidnight = (days: number) => {
+        const d = new Date();
+        d.setHours(0, 0, 0, 0);
+        d.setDate(d.getDate() + days);
+        return d.getTime();
+    };
+    it('keeps the soonest items and reports the dropped count', () => {
+        const items = [{ at: 5 }, { at: 1 }, { at: 3 }, { at: 2 }];
+        const { kept, dropped } = notifications.capScheduledReminders(items, 2);
+        expect(kept.map((i) => i.at)).toEqual([1, 2]);
+        expect(dropped).toBe(2);
+    });
+
+    it('drops nothing when under the cap', () => {
+        expect(notifications.capScheduledReminders([{ at: 2 }, { at: 1 }], 60)).toEqual({ kept: [{ at: 1 }, { at: 2 }], dropped: 0 });
+    });
+
+    it('caps scheduling at 60 on iOS, reserving a slot for the summary', async () => {
+        platform.OS = 'ios';
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+        storage.set('simpletracker.notifications.enabled', 'true');
+        const day = 24 * 60 * 60 * 1000;
+        const tasks = Array.from({ length: 80 }, (_, i) => task(futureMidnight(i + 2), { recordID: `f${i}` }));
+        tasks.push(task(Date.now() - 2 * day, { recordID: 'late' }));
+        await notifications.syncLocalTaskNotifications(tasks);
+        expect(expo.scheduled).toHaveLength(60);
+        expect(expo.scheduled.some((s) => s.content.title === 'Tasks overdue')).toBe(true);
+        const ids = expo.scheduled.map((s) => s.content.data.taskID).filter(Boolean);
+        expect(ids).toContain('f0');
+        expect(ids).not.toContain('f79');
+        expect(warn).toHaveBeenCalledWith(expect.stringContaining('dropped 21'));
+        warn.mockRestore();
+    });
+
+    it('does not cap on Android', async () => {
+        storage.set('simpletracker.notifications.enabled', 'true');
+        const day = 24 * 60 * 60 * 1000;
+        const tasks = Array.from({ length: 80 }, (_, i) => task(futureMidnight(i + 2), { recordID: `f${i}` }));
+        await notifications.syncLocalTaskNotifications(tasks);
+        expect(expo.scheduled).toHaveLength(80);
+    });
+});
+
+describe('setTaskNotificationsEnabled', () => {
+    it('reports a permanently denied permission as blocked', async () => {
+        expo.granted = false;
+        expo.canAskAgain = false;
+        expect(await notifications.setTaskNotificationsEnabled(true, [])).toEqual({ granted: false, blocked: true });
+    });
+
+    it('does not report blocked when the prompt can be shown again', async () => {
+        expo.granted = false;
+        expect(await notifications.setTaskNotificationsEnabled(true, [])).toEqual({ granted: false, blocked: false });
     });
 });

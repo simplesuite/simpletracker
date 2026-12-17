@@ -17,6 +17,8 @@ import { useThemeStore } from '../store/themeStore';
 import { useEntitlement, redirectToBillingPortal, redirectToCheckout } from '../lib/entitlement';
 import { getEffectiveNotificationsEnabled, getNotificationsEnabled, getReminderPreferences, getReminderSoundEnabled, getReminderTime, setTaskNotificationsEnabled, setTaskReminderKindEnabled, setTaskReminderSoundEnabled, setTaskReminderTime, type ReminderPreferences, type ReminderTime } from '../lib/notifications';
 
+const NOTIFICATIONS_BLOCKED_MESSAGE = 'Notifications are blocked for this app. Open system settings to allow them.';
+
 const appUrl = 'https://tracker.simplesuite.dev';
 const guidesUrl = 'https://simplesuite.dev/guides';
 const bugUrl = 'https://github.com/simplesuite/simpletracker/issues';
@@ -190,33 +192,53 @@ export function SettingsScreen() {
 
     const handleNotifications = async (enabled: boolean) => {
         setNotificationsLoading(true);
-        const result = await setTaskNotificationsEnabled(enabled, tasks);
-        setNotificationsLoading(false);
-        if (!result.granted && enabled) {
-            setStatusMessage('Notification permission was not granted.');
-            return;
+        try {
+            const result = await setTaskNotificationsEnabled(enabled, tasks);
+            if (!result.granted && enabled) {
+                setStatusMessage(result.blocked ? NOTIFICATIONS_BLOCKED_MESSAGE : 'Notification permission was not granted.');
+                return;
+            }
+            setNotificationsEnabled(enabled && result.granted);
+            setStatusMessage(enabled
+                ? 'Task reminders enabled on this device.'
+                : 'Task notifications disabled.');
+        } catch (error) {
+            console.warn('Unable to change task notifications.', error);
+            // Re-read the stored flag so the switch reflects what actually persisted.
+            setNotificationsEnabled(await getNotificationsEnabled().catch(() => !enabled));
+            setStatusMessage('Could not update notifications. Please try again.');
+        } finally {
+            setNotificationsLoading(false);
         }
-        setNotificationsEnabled(enabled && result.granted);
-        setStatusMessage(enabled
-            ? 'Task reminders enabled on this device.'
-            : 'Task notifications disabled.');
     };
 
     const handleReminderKind = async (kind: keyof ReminderPreferences, enabled: boolean) => {
+        const previous = reminderPrefs[kind];
         setPendingKind(kind);
         // Optimistic update so the switch feels responsive; reconcile persists it.
         setReminderPrefs((prev) => ({ ...prev, [kind]: enabled }));
         try {
             const next = await setTaskReminderKindEnabled(kind, enabled, tasks);
             setReminderPrefs(next);
+        } catch (error) {
+            console.warn('Unable to change reminder preference.', error);
+            setReminderPrefs((prev) => ({ ...prev, [kind]: previous }));
+            setStatusMessage('Could not update that reminder setting. Please try again.');
         } finally {
             setPendingKind(null);
         }
     };
 
     const handleSound = async (enabled: boolean) => {
+        const previous = soundEnabled;
         setSoundEnabled(enabled);
-        await setTaskReminderSoundEnabled(enabled, tasks);
+        try {
+            await setTaskReminderSoundEnabled(enabled, tasks);
+        } catch (error) {
+            console.warn('Unable to change reminder sound.', error);
+            setSoundEnabled(previous);
+            setStatusMessage('Could not update the reminder sound. Please try again.');
+        }
     };
 
     const handleReminderTimeChange = async (date: Date) => {
@@ -395,7 +417,7 @@ export function SettingsScreen() {
                     </View>
                 </Dialog>
             ) : null}
-            <Snackbar visible={!!statusMessage} onDismiss={() => setStatusMessage('')} onAction={() => setStatusMessage('')} bottomOffset={tabBarHeight + 24}>{statusMessage}</Snackbar>
+            <Snackbar visible={!!statusMessage} onDismiss={() => setStatusMessage('')} actionLabel={statusMessage === NOTIFICATIONS_BLOCKED_MESSAGE ? 'Open settings' : 'Dismiss'} onAction={() => { if (statusMessage === NOTIFICATIONS_BLOCKED_MESSAGE) Linking.openSettings().catch(() => undefined); setStatusMessage(''); }} bottomOffset={tabBarHeight + 24}>{statusMessage}</Snackbar>
         </View>
     );
 }

@@ -101,27 +101,32 @@ export function checkAndNotify(tasks: Task[]): void {
         // constructor is blocked on Android and most mobile browsers. The SW
         // approach works universally (desktop + mobile).
         if ('serviceWorker' in navigator) {
-            navigator.serviceWorker.getRegistration().then((reg) => {
-                if (reg) {
-                    reg.showNotification(title, {
-                        body,
-                        icon: '/android-chrome-192x192.png',
-                        tag: 'task-due-reminder',
-                    });
-                } else {
-                    // Fallback for desktop if SW isn't registered yet
-                    new Notification(title, { body, icon: '/android-chrome-192x192.png', tag: 'task-due-reminder' });
-                }
-            });
+            navigator.serviceWorker
+                .getRegistration()
+                .then(async (reg) => {
+                    if (reg) {
+                        await reg.showNotification(title, {
+                            body,
+                            icon: '/android-chrome-192x192.png',
+                            tag: 'task-due-reminder',
+                        });
+                    } else {
+                        // Fallback for desktop if SW isn't registered yet
+                        new Notification(title, { body, icon: '/android-chrome-192x192.png', tag: 'task-due-reminder' });
+                    }
+                    // Only mark the day as notified once the notification was shown
+                    store.setLastNotifiedDate(today);
+                })
+                .catch((err) => {
+                    console.warn('Failed to show notification:', err);
+                });
         } else {
             // No SW support at all — use the constructor (desktop only)
             new Notification(title, { body, icon: '/android-chrome-192x192.png', tag: 'task-due-reminder' });
+            store.setLastNotifiedDate(today);
         }
     } catch (err) {
         // Swallow the error so the app doesn't crash on load.
         console.warn('Failed to show notification:', err);
-        return;
     }
-
-    store.setLastNotifiedDate(today);
 }

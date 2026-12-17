@@ -315,7 +315,43 @@ export async function cancelLocalTaskNotifications(): Promise<void> {
 export type ReminderSpec = {
     kind: ReminderKind;
     trigger: Record<string, unknown>;
+    // When the reminder first fires (epoch ms); used to prioritise under the iOS cap.
+    at: number;
 };
+
+// iOS silently keeps only the soonest 64 pending local notifications. Stay under
+// that so the ones we drop are the farthest-out, not an arbitrary subset.
+export const IOS_MAX_SCHEDULED_NOTIFICATIONS = 60;
+
+// Keep the `max` soonest items; returns them in trigger order plus the dropped count.
+export function capScheduledReminders<T extends { at: number }>(items: T[], max: number): { kept: T[]; dropped: number } {
+    const sorted = [...items].sort((a, b) => a.at - b.at);
+    const limit = Math.max(0, max);
+    return { kept: sorted.slice(0, limit), dropped: Math.max(0, sorted.length - limit) };
+}
+
+// An open task is overdue once its due day (local) is before today.
+export function countOverdueTasks(tasks: Task[], now: number): number {
+    const todayStart = startOfLocalDay(new Date(now)).getTime();
+    let count = 0;
+    for (const task of tasks) {
+        if (task.status === 'open' && task.dueDate != null && !Number.isNaN(task.dueDate) && task.dueDate < todayStart) count++;
+    }
+    return count;
+}
+
+export function overdueSummaryBody(count: number): string {
+    return `You have ${count} overdue ${count === 1 ? 'task' : 'tasks'}`;
+}
+
+// One daily summary instead of a repeating notification per overdue task.
+// Returns null when nothing is overdue or the overdue preference is off.
+export function overdueSummarySpec(tasks: Task[], now: number, triggerTypes: LocalNotificationApi['triggerTypes'], prefs: ReminderPreferences, time: ReminderTime): { count: number; trigger: Record<string, unknown> } | null {
+    if (!prefs.overdue_daily) return null;
+    const count = countOverdueTasks(tasks, now);
+    if (count === 0) return null;
+    return { count, trigger: dailyOverdueTrigger(triggerTypes, time) };
+}
 
 function dailyOverdueTrigger(triggerTypes: LocalNotificationApi['triggerTypes'], time: ReminderTime): Record<string, unknown> {
     if (Platform.OS === 'android') {
@@ -337,6 +373,7 @@ export function reminderSpecs(task: Task, now: number, triggerTypes: LocalNotifi
         specs.push({
             kind: 'day_of',
             trigger: { type: triggerTypes.DATE, date: dueDayReminder },
+            at: dueDayReminder.getTime(),
         });
     }
 
@@ -348,33 +385,17 @@ export function reminderSpecs(task: Task, now: number, triggerTypes: LocalNotifi
             specs.push({
                 kind: 'before_due',
                 trigger: { type: triggerTypes.DATE, date: beforeDue },
+                at: beforeDue.getTime(),
             });
         }
     }
 
-    // A daily trigger cannot be delayed until a future due date, so schedule
-    // one next-morning reminder first. Once that date has passed, a native
-    // daily trigger can repeat at the reminder time without firing before the
-    // task is due.
-    if (prefs.overdue_daily) {
-        const overdueStart = addLocalDays(dueDayReminder, 1);
-        specs.push({
-            kind: 'overdue_daily',
-            trigger: overdueStart.getTime() <= now
-                ? dailyOverdueTrigger(triggerTypes, time)
-                : { type: triggerTypes.DATE, date: overdueStart },
-        });
-    }
-
+    // Overdue reminders are a single daily summary; see overdueSummarySpec.
     return specs;
 }
 
-function notificationContent(task: Task, kind: ReminderKind, soundEnabled: boolean): { title: string; body: string; data: Record<string, string>; sound?: boolean } {
-    const title = kind === 'before_due'
-        ? 'Task due soon'
-        : kind === 'overdue_daily'
-            ? 'Task overdue'
-            : 'Task due today';
+function notificationContent(task: Task, kind: Exclude<ReminderKind, 'overdue_daily'>, soundEnabled: boolean): { title: string; body: string; data: Record<string, string>; sound?: boolean } {
+    const title = kind === 'before_due' ? 'Task due soon' : 'Task due today';
     return {
         title,
         body: task.title || 'A task needs your attention.',
@@ -453,21 +474,55 @@ async function runSyncLocalTaskNotifications(tasks: Task[]): Promise<void> {
         const time = await getReminderTime();
         const scheduledIDs: string[] = [];
 
+        const summary = overdueSummarySpec(tasks, now, api.triggerTypes, prefs, time);
+        const planned: Array<{ task: Task; spec: ReminderSpec; at: number }> = [];
         for (const task of tasks) {
             if (task.status !== 'open' || task.dueDate == null) continue;
             for (const spec of reminderSpecs(task, now, api.triggerTypes, prefs, time)) {
-                try {
-                    const id = await api.scheduleNotificationAsync({
-                        content: notificationContent(task, spec.kind, soundEnabled),
-                        trigger: {
-                            ...spec.trigger,
-                            ...(channelConfigured ? { channelId: CHANNEL_ID } : {}),
-                        } as never,
-                    });
-                    scheduledIDs.push(id);
-                } catch (error) {
-                    console.warn(`Unable to schedule ${spec.kind} reminder for task ${task.recordID}.`, error);
-                }
+                planned.push({ task, spec, at: spec.at });
+            }
+        }
+
+        // iOS keeps at most 64 pending local notifications; keep the soonest ones
+        // (reserving a slot for the overdue summary).
+        let toSchedule = planned;
+        if (Platform.OS === 'ios') {
+            const { kept, dropped } = capScheduledReminders(toSchedule, IOS_MAX_SCHEDULED_NOTIFICATIONS - (summary ? 1 : 0));
+            if (dropped > 0) console.warn(`iOS pending notification limit: dropped ${dropped} farthest-out reminder(s).`);
+            toSchedule = kept;
+        }
+
+        const withChannel = (trigger: Record<string, unknown>) => ({
+            ...trigger,
+            ...(channelConfigured ? { channelId: CHANNEL_ID } : {}),
+        }) as never;
+
+        if (summary) {
+            try {
+                const id = await api.scheduleNotificationAsync({
+                    content: {
+                        title: 'Tasks overdue',
+                        body: overdueSummaryBody(summary.count),
+                        data: { reminderKind: 'overdue_daily' },
+                        ...(soundEnabled ? { sound: true } : {}),
+                    },
+                    trigger: withChannel(summary.trigger),
+                });
+                scheduledIDs.push(id);
+            } catch (error) {
+                console.warn('Unable to schedule overdue summary reminder.', error);
+            }
+        }
+
+        for (const { task, spec } of toSchedule) {
+            try {
+                const id = await api.scheduleNotificationAsync({
+                    content: notificationContent(task, spec.kind as Exclude<ReminderKind, 'overdue_daily'>, soundEnabled),
+                    trigger: withChannel(spec.trigger),
+                });
+                scheduledIDs.push(id);
+            } catch (error) {
+                console.warn(`Unable to schedule ${spec.kind} reminder for task ${task.recordID}.`, error);
             }
         }
         await AsyncStorage.setItem(SCHEDULED_KEY, JSON.stringify(scheduledIDs));
@@ -521,7 +576,20 @@ export async function subscribeToTaskNotificationResponses(onTaskID: (taskID: st
     };
 }
 
-export async function setTaskNotificationsEnabled(enabled: boolean, tasks: Task[]): Promise<{ granted: boolean }> {
+// True when the OS will not show the permission prompt again (permanently
+// denied), so the only way to enable reminders is through system settings.
+async function isPermissionPermanentlyDenied(): Promise<boolean> {
+    const api = await getLocalNotificationApi();
+    if (!api) return false;
+    try {
+        const current = await api.getPermissionsAsync();
+        return !current.granted && current.canAskAgain === false;
+    } catch {
+        return false;
+    }
+}
+
+export async function setTaskNotificationsEnabled(enabled: boolean, tasks: Task[]): Promise<{ granted: boolean; blocked?: boolean }> {
     if (!enabled) {
         // Clear the flag first so any reconcile racing with this disable sees
         // the off state and cancels rather than reschedules.
@@ -530,7 +598,7 @@ export async function setTaskNotificationsEnabled(enabled: boolean, tasks: Task[
         return { granted: false };
     }
     const granted = await requestNotificationPermission();
-    if (!granted) return { granted: false };
+    if (!granted) return { granted: false, blocked: await isPermissionPermanentlyDenied() };
     await AsyncStorage.setItem(ENABLED_KEY, 'true');
     await syncLocalTaskNotifications(tasks);
     return { granted: true };

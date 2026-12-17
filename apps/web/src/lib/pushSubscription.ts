@@ -139,7 +139,11 @@ export async function subscribeToPush(): Promise<boolean> {
         console.log('[push] Browser subscription created, saving to database...');
 
         // Persist to database
-        await saveSubscription(subscription);
+        const saved = await saveSubscription(subscription);
+        if (!saved) {
+            console.warn('[push] Subscription was not saved to the database.');
+            return false;
+        }
         console.log('[push] Subscription saved successfully.');
         return true;
     } catch (err) {
@@ -188,46 +192,24 @@ export async function isSubscribedToPush(): Promise<boolean> {
 // =============================================================================
 
 /**
- * Save (upsert) the push subscription to the database.
- * Checks for existing subscription by endpoint+app, then inserts or updates.
+ * Save (upsert) the push subscription to the database, keyed on (endpoint, app).
+ * Sets the current user id so a different user on the same browser takes over
+ * the subscription. Returns true only if the row was written.
  */
-async function saveSubscription(subscription: PushSubscription): Promise<void> {
+export async function saveSubscription(subscription: PushSubscription): Promise<boolean> {
     const { data: userData } = await supabase.auth.getUser();
     if (!userData?.user?.id) {
         console.warn('[push] No authenticated user, cannot save subscription.');
-        return;
+        return false;
     }
 
     const json = subscription.toJSON();
     const now = Date.now();
 
-    // Check if a subscription already exists for this endpoint + app
-    const { data: existing } = await supabase
+    const { error } = await supabase
         .from('push_subscriptions')
-        .select('recordID')
-        .eq('endpoint', subscription.endpoint)
-        .eq('app', APP_NAME)
-        .maybeSingle();
-
-    if (existing) {
-        // Update the keys (they may have rotated)
-        const { error } = await supabase
-            .from('push_subscriptions')
-            .update({
-                keyP256dh: json.keys?.p256dh ?? '',
-                keyAuth: json.keys?.auth ?? '',
-                updatedAt: now,
-            })
-            .eq('recordID', existing.recordID);
-
-        if (error) {
-            console.error('[push] Failed to update subscription:', error.message);
-        }
-    } else {
-        // Insert new subscription
-        const { error } = await supabase
-            .from('push_subscriptions')
-            .insert({
+        .upsert(
+            {
                 recordID: generateRecordID(),
                 userID: userData.user.id,
                 app: APP_NAME,
@@ -236,12 +218,15 @@ async function saveSubscription(subscription: PushSubscription): Promise<void> {
                 keyAuth: json.keys?.auth ?? '',
                 createdAt: now,
                 updatedAt: now,
-            });
+            },
+            { onConflict: 'endpoint,app' }
+        );
 
-        if (error) {
-            console.error('[push] Failed to save subscription to database:', error.message);
-        }
+    if (error) {
+        console.error('[push] Failed to save subscription to database:', error.message);
+        return false;
     }
+    return true;
 }
 
 /**
