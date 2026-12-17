@@ -21,8 +21,8 @@
     "@react-navigation/native-stack": "^7.2.0",
     "@simpletracker/core": "workspace:*",
     "@simpletracker/ui": "workspace:*",
-    "@supabase/supabase-js": "^2.47.10",
-    "dayjs": "^1.11.21",
+    "@supabase/supabase-js": "^2.120.0",
+    "dayjs": "^1.11.23",
     "expo": "~57.0.0",
     "expo-clipboard": "~57.0.1",
     "expo-constants": "~57.0.17",
@@ -42,7 +42,7 @@
     "react-native-svg": "15.15.4",
     "react-native-url-polyfill": "^2.0.0",
     "tailwindcss": "3.4.19",
-    "zustand": "^5.0.12"
+    "zustand": "^5.1.0"
   },
   "devDependencies": {
     "@types/react": "~19.2.17",
