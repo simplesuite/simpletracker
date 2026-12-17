@@ -52,6 +52,8 @@ Everything not listed here is free on the hosted version. Self-hosted installs a
 
 ## Screenshots
 
+The mobile web app in dark mode with sample notes, tasks, and projects.
+
 ### Notes
 
 | Notes overview | Filter by project | Search |
