@@ -1,8 +1,9 @@
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { syncState } from '@legendapp/state';
 import * as fc from 'fast-check';
 
 const TEST_USER_ID = 'test-user-id-12345';
+const mockUserId = vi.hoisted(() => ({ value: 'test-user-id-12345' }));
 
 // Mock the Legend-State synced-table factory with plain in-memory observables so
 // store writes + the observe() bridge run without a real Supabase backend.
@@ -22,14 +23,15 @@ vi.mock('../../legend/config', () => ({
 vi.mock('../../runtime', () => ({
     getSupabase: () => ({ from: () => ({}) }),
     getPersistPlugin: () => undefined,
-    getCurrentUserId: () => TEST_USER_ID,
+    getCurrentUserId: () => mockUserId.value,
 }));
 
 vi.mock('../../lib/sharing', () => ({
     isTaskSharedLocally: vi.fn().mockReturnValue(false),
 }));
 
-import { useTaskStore, tasks$ } from '../taskStore';
+import { useTaskStore, tasks$, subtasks$ } from '../taskStore';
+import { recurringChildRecordID } from '../../lib/recurrence';
 
 const NUM_RUNS = 100;
 
@@ -611,7 +613,8 @@ describe('completeTask recurring-occurrence spawning', () => {
         resetStoreState();
     });
 
-    const dueDate = new Date('2024-01-15T12:00:00Z').getTime();
+    // In the future so completing is on time and the next date is one interval later.
+    const dueDate = new Date('2999-01-15T12:00:00Z').getTime();
 
     function seedRecurringTask(recordID = 'rec-1'): void {
         const now = Date.now();
@@ -646,7 +649,7 @@ describe('completeTask recurring-occurrence spawning', () => {
         expect(result.spawnedTask!.recordID).not.toBe('rec-1');
         // due_date anchor: next due is one week after the original due date.
         expect(result.spawnedTask!.dueDate).toBe(
-            new Date('2024-01-22T12:00:00Z').getTime()
+            new Date('2999-01-22T12:00:00Z').getTime()
         );
 
         // The spawned task actually landed in the store.
@@ -689,5 +692,232 @@ describe('completeTask recurring-occurrence spawning', () => {
         const result = await useTaskStore.getState().completeTask(task!.recordID);
         expect(result.success).toBe(true);
         expect(result.spawnedTask).toBeUndefined();
+    });
+});
+
+describe('completeTask failure handling and late completion', () => {
+    beforeEach(() => {
+        resetStoreState();
+        (subtasks$ as any).set({});
+        mockUserId.value = TEST_USER_ID;
+    });
+
+    function seedRecurring(recordID: string, dueDate: number | null): void {
+        const now = Date.now();
+        seedTasks([{
+            recordID, creatorID: TEST_USER_ID, projectID: null, title: 'Water plants', body: '',
+            status: 'open', dueDate, isRecurring: true, recurrenceInterval: 1, recurrenceUnit: 'weeks',
+            recurrenceAnchor: 'due_date', completedAt: null, createdAt: now - 1000, updatedAt: now - 1000,
+        }]);
+    }
+
+    it('skips ahead when a recurring task is completed late', async () => {
+        const due = Date.now() - 20 * 24 * 60 * 60 * 1000;
+        seedRecurring('late-1', due);
+        const result = await useTaskStore.getState().completeTask('late-1');
+        expect(result.spawnedTask!.dueDate).toBeGreaterThan(Date.now());
+        expect(result.spawnedTask!.dueDate! - Date.now()).toBeLessThanOrEqual(7 * 24 * 60 * 60 * 1000 + 3600 * 1000);
+    });
+
+    it('reports spawnError and sets the store error when the next occurrence fails to save', async () => {
+        seedRecurring('fail-1', Date.now() + 1000);
+        const childID = recurringChildRecordID('fail-1');
+        const off = (tasks$ as any).onChange(() => {
+            if ((tasks$ as any)[childID].peek()) (syncState(tasks$ as any) as any).error.set(new Error('rejected'));
+        });
+        const result = await useTaskStore.getState().completeTask('fail-1');
+        off();
+        expect(result.success).toBe(true);
+        expect(result.spawnedTask).toBeDefined();
+        expect(result.spawnError).toContain('rejected');
+        expect(useTaskStore.getState().error).toBe(result.spawnError);
+        expect((tasks$ as any)['fail-1'].peek().status).toBe('completed');
+    });
+
+    it('reports failure when the parent write itself is rejected', async () => {
+        seedRecurring('fail-2', Date.now() + 1000);
+        const off = (tasks$ as any)['fail-2'].onChange(() => {
+            (syncState(tasks$ as any) as any).error.set(new Error('denied'));
+        });
+        const result = await useTaskStore.getState().completeTask('fail-2');
+        off();
+        expect(result.success).toBe(false);
+        expect(result.spawnedTask).toBeUndefined();
+        expect(useTaskStore.getState().error).toContain('denied');
+    });
+
+    it('copies subtasks added in the same frame (not yet in the Zustand copy)', async () => {
+        seedRecurring('sub-1', Date.now() + 1000);
+        await useTaskStore.getState().addSubtask('sub-1', 'one');
+        await useTaskStore.getState().addSubtask('sub-1', 'two');
+        // The bridge runs on rAF, so the lagging copy has not caught up.
+        useTaskStore.setState({ subtasks: {} });
+        const result = await useTaskStore.getState().completeTask('sub-1');
+        const copies = Object.values((subtasks$ as any).peek()).filter((s: any) => s.taskID === result.spawnedTask!.recordID);
+        expect(copies.map((s: any) => s.title).sort()).toEqual(['one', 'two']);
+    });
+});
+
+describe('subtask actions', () => {
+    beforeEach(() => {
+        resetStoreState();
+        (subtasks$ as any).set({});
+        mockUserId.value = TEST_USER_ID;
+    });
+
+    async function makeTask() {
+        return (await useTaskStore.getState().createTask('Parent'))!.recordID;
+    }
+
+    it('enforces the 50-subtask limit from the live observable', async () => {
+        const id = await makeTask();
+        for (let i = 0; i < 50; i++) expect(await useTaskStore.getState().addSubtask(id, `s${i}`)).not.toBeNull();
+        useTaskStore.setState({ subtasks: {} }); // stale copy
+        expect(await useTaskStore.getState().addSubtask(id, 'extra')).toBeNull();
+        expect(useTaskStore.getState().error).toContain('Maximum of 50');
+    });
+
+    it('updateSubtaskTitle trims the title', async () => {
+        const id = await makeTask();
+        const st = (await useTaskStore.getState().addSubtask(id, 'a'))!;
+        expect(await useTaskStore.getState().updateSubtaskTitle(st.recordID, '  padded  ')).toBe(true);
+        expect((subtasks$ as any)[st.recordID].peek().title).toBe('padded');
+    });
+
+    it('toggle, update, delete work on a subtask created this frame', async () => {
+        const id = await makeTask();
+        const st = (await useTaskStore.getState().addSubtask(id, 'a'))!;
+        useTaskStore.setState({ subtasks: {} });
+        expect(await useTaskStore.getState().toggleSubtask(st.recordID)).toBe(true);
+        expect((subtasks$ as any)[st.recordID].peek().isCompleted).toBe(true);
+        expect(await useTaskStore.getState().deleteSubtask(st.recordID)).toBe(true);
+        expect((subtasks$ as any)[st.recordID].peek()).toBeUndefined();
+    });
+
+    it('create, toggle, update and delete report a failed save', async () => {
+        const id = await makeTask();
+        const fail = () => (syncState(subtasks$ as any) as any).error.set(new Error('rejected'));
+        const state = () => useTaskStore.getState();
+
+        let off = (subtasks$ as any).onChange(fail);
+        expect(await state().addSubtask(id, 'x')).toBeNull();
+        expect(state().error).toContain('rejected');
+        off();
+
+        const st = (await state().addSubtask(id, 'y'))!;
+        expect(st).not.toBeNull();
+
+        off = (subtasks$ as any).onChange(fail);
+        expect(await state().toggleSubtask(st.recordID)).toBe(false);
+        expect(state().error).toContain('rejected');
+        set_null();
+        expect(await state().updateSubtaskTitle(st.recordID, 'z')).toBe(false);
+        expect(state().error).toContain('rejected');
+        set_null();
+        expect(await state().deleteSubtask(st.recordID)).toBe(false);
+        expect(state().error).toContain('rejected');
+        off();
+
+        function set_null() { useTaskStore.setState({ error: null }); }
+    });
+});
+
+describe('reopenTask with a recurring series', () => {
+    beforeEach(() => {
+        resetStoreState();
+        (subtasks$ as any).set({});
+        mockUserId.value = TEST_USER_ID;
+    });
+
+    async function seedAndComplete(withSubtask = false) {
+        const now = Date.now();
+        seedTasks([{
+            recordID: 'ser-1', creatorID: TEST_USER_ID, projectID: null, title: 'Series', body: '',
+            status: 'open', dueDate: now + 1000, isRecurring: true, recurrenceInterval: 1, recurrenceUnit: 'days',
+            recurrenceAnchor: 'due_date', completedAt: null, createdAt: now - 1000, updatedAt: now - 1000,
+        }]);
+        if (withSubtask) await useTaskStore.getState().addSubtask('ser-1', 'step');
+        const result = await useTaskStore.getState().completeTask('ser-1');
+        return result.spawnedTask!.recordID;
+    }
+
+    const openCount = () =>
+        Object.values((tasks$ as any).peek()).filter((t: any) => t.status === 'open').length;
+
+    it('removes an untouched spawned child and its subtasks', async () => {
+        const childID = await seedAndComplete(true);
+        expect(openCount()).toBe(1);
+        expect(Object.values((subtasks$ as any).peek()).some((s: any) => s.taskID === childID)).toBe(true);
+
+        expect(await useTaskStore.getState().reopenTask('ser-1')).toBe(true);
+        expect((tasks$ as any)[childID].peek()).toBeUndefined();
+        expect(Object.values((subtasks$ as any).peek()).filter((s: any) => s.taskID === childID)).toHaveLength(0);
+        expect((tasks$ as any)['ser-1'].peek().status).toBe('open');
+        expect(openCount()).toBe(1);
+        expect(useTaskStore.getState().error).toBeNull();
+    });
+
+    it('keeps an edited child and says so', async () => {
+        const childID = await seedAndComplete();
+        await new Promise((r) => setTimeout(r, 5));
+        await useTaskStore.getState().updateTask(childID, { title: 'Edited' });
+
+        expect(await useTaskStore.getState().reopenTask('ser-1')).toBe(true);
+        expect((tasks$ as any)[childID].peek().title).toBe('Edited');
+        expect(useTaskStore.getState().error).toContain('next occurrence was kept');
+    });
+
+    it('keeps a completed child', async () => {
+        const childID = await seedAndComplete();
+        await useTaskStore.getState().completeTask(childID);
+        expect(await useTaskStore.getState().reopenTask('ser-1')).toBe(true);
+        expect((tasks$ as any)[childID].peek().status).toBe('completed');
+        expect(useTaskStore.getState().error).toContain('next occurrence was kept');
+    });
+
+    it('keeps a child whose subtask was checked off', async () => {
+        const childID = await seedAndComplete(true);
+        const sub = Object.values((subtasks$ as any).peek()).find((s: any) => s.taskID === childID) as any;
+        await new Promise((r) => setTimeout(r, 5));
+        await useTaskStore.getState().toggleSubtask(sub.recordID);
+        await useTaskStore.getState().reopenTask('ser-1');
+        expect((tasks$ as any)[childID].peek()).toBeDefined();
+    });
+
+    it('reopen then complete leaves exactly one open occurrence', async () => {
+        await seedAndComplete();
+        await useTaskStore.getState().reopenTask('ser-1');
+        expect(openCount()).toBe(1); // only the parent
+        await useTaskStore.getState().completeTask('ser-1');
+        expect(openCount()).toBe(1); // only the child
+        expect((tasks$ as any)['ser-1'].peek().status).toBe('completed');
+    });
+
+    it('does not touch other tasks when reopening a non-recurring task', async () => {
+        const t = (await useTaskStore.getState().createTask('plain'))!;
+        await useTaskStore.getState().completeTask(t.recordID);
+        expect(await useTaskStore.getState().reopenTask(t.recordID)).toBe(true);
+        expect(useTaskStore.getState().error).toBeNull();
+    });
+});
+
+describe('creating tasks while signed out', () => {
+    beforeEach(() => {
+        resetStoreState();
+        mockUserId.value = '';
+    });
+    afterEach(() => { mockUserId.value = TEST_USER_ID; });
+
+    it('createTask refuses and writes nothing', async () => {
+        expect(await useTaskStore.getState().createTask('Hello')).toBeNull();
+        expect(useTaskStore.getState().error).toBe('You need to be signed in');
+        expect(Object.keys((tasks$ as any).peek())).toHaveLength(0);
+    });
+
+    it('createBlankTask sets the error and writes nothing, still returning a task object', async () => {
+        const task = await useTaskStore.getState().createBlankTask();
+        expect(task.recordID).toBeTruthy();
+        expect(useTaskStore.getState().error).toBe('You need to be signed in');
+        expect(Object.keys((tasks$ as any).peek())).toHaveLength(0);
     });
 });

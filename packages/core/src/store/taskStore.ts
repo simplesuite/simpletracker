@@ -11,7 +11,7 @@ import {
     type WriteResult,
 } from '../legend/syncWrites';
 import { validateTaskTitle, validateSubtaskTitle, validateRecurrence } from '../lib/validation';
-import { spawnRecurringTask } from '../lib/recurrence';
+import { spawnRecurringTask, recurringChildRecordID } from '../lib/recurrence';
 import { isTaskSharedLocally } from '../lib/sharing';
 import { useOfflineStore } from './offlineStore';
 import { useProjectStore } from './projectStore';
@@ -26,6 +26,12 @@ import type { Task, Subtask } from '../types';
 export interface CompleteTaskResult {
     success: boolean;
     spawnedTask?: Task;
+    /**
+     * Set when the task itself was completed but saving the next occurrence
+     * failed, so the series may have stopped. The same text is put in the store's
+     * `error`. Callers that ignore it keep working.
+     */
+    spawnError?: string;
 }
 
 // ─── Synced observables (Legend-State) ──────────────────────────────────────
@@ -87,6 +93,8 @@ function checkTaskIsShared(task: Task, uid: string): boolean {
     return isTaskSharedLocally(task.creatorID, task.projectID, uid, sharedProjectIDs);
 }
 
+const SIGNED_OUT_ERROR = 'You need to be signed in';
+
 function currentUserID(): string {
     return getCurrentUserId();
 }
@@ -96,6 +104,21 @@ type TaskWriteResult = WriteResult;
 const waitForTasksPersistenceReady = () => waitForPersistenceReady(tasks$);
 const waitForTaskWritesToSettle = () => waitForWritesToSettle(tasks$);
 const clearTaskSyncError = () => clearSyncError(tasks$);
+
+const waitForSubtaskWritesToSettle = () => waitForWritesToSettle(subtasks$);
+const clearSubtaskSyncError = () => clearSyncError(subtasks$);
+
+function setSubtaskWriteError(set: (state: { error: string }) => void, action: string, result: TaskWriteResult): void {
+    set({ error: writeErrorMessage(action, result) });
+}
+
+/** Subtasks of a task read from the live observable (the Zustand copy lags a frame). */
+function liveSubtasksOf(taskID: string): Subtask[] {
+    const all = (subtasks$.peek() || {}) as Record<string, Subtask | undefined>;
+    return (Object.values(all).filter((st) => st && st.taskID === taskID) as Subtask[]).sort(
+        (a, b) => a.createdAt - b.createdAt
+    );
+}
 
 function setTaskWriteError(set: (state: { error: string }) => void, action: string, result: TaskWriteResult): void {
     set({ error: writeErrorMessage(action, result) });
@@ -111,6 +134,8 @@ function findTask(id: string): Task | undefined {
 
 /** Find a subtask's parent taskID from the store. */
 function findSubtaskParent(subtaskID: string): { taskID: string; subtask: Subtask } | null {
+    const live = subtasks$[subtaskID]?.peek?.() as Subtask | undefined;
+    if (live) return { taskID: live.taskID, subtask: live };
     const all = useTaskStore.getState().subtasks;
     for (const taskID of Object.keys(all)) {
         const st = all[taskID].find((s) => s.recordID === subtaskID);
@@ -152,6 +177,10 @@ export const useTaskStore = create<TaskStore>((set, get) => ({
         }
 
         const uid = currentUserID();
+        if (!uid) {
+            set({ error: SIGNED_OUT_ERROR });
+            return null;
+        }
         await waitForTasksPersistenceReady();
         const now = Date.now();
         const newTask: Task = {
@@ -207,8 +236,14 @@ export const useTaskStore = create<TaskStore>((set, get) => ({
             updatedAt: now,
         };
 
-        // Even for shared projects offline, createBlankTask always returns a task
-        // (matches previous contract). Only writes if allowed.
+        // createBlankTask always returns a task (matches previous contract), but it
+        // is only written if allowed. Signed out: nothing is written, since a task
+        // with an empty creator would be rejected by the server.
+        if (!uid) {
+            set({ error: SIGNED_OUT_ERROR });
+            return newTask;
+        }
+
         const sharedProjectIDs = useProjectStore.getState().sharedProjectIDs;
         const shared = isTaskSharedLocally(uid, newTask.projectID, uid, sharedProjectIDs);
         if (shared && !useOfflineStore.getState().isOnline) {
@@ -299,14 +334,22 @@ export const useTaskStore = create<TaskStore>((set, get) => ({
             return { success: false };
         }
 
+        clearTaskSyncError();
         const now = Date.now();
         tasks$[id].assign({ status: 'completed', completedAt: now, updatedAt: now } as any);
+        const parentSaved = await waitForTaskWritesToSettle();
+        if (!parentSaved.saved) {
+            setTaskWriteError(set, 'complete task', parentSaved);
+            return { success: false };
+        }
         set({ error: null });
 
         // Spawn the next occurrence for a recurring task.
         if (task.isRecurring && task.recurrenceInterval && task.recurrenceUnit) {
             const completedTask: Task = { ...task, status: 'completed', completedAt: now, updatedAt: now };
-            const subtasks = get().subtasks[id] || [];
+            // Live observable, not get().subtasks: that copy lags a frame and would
+            // drop subtasks added just before completing.
+            const subtasks = liveSubtasksOf(id);
             const spawned = spawnRecurringTask(completedTask, subtasks);
 
             const spawnedNow = Date.now();
@@ -327,6 +370,8 @@ export const useTaskStore = create<TaskStore>((set, get) => ({
                 updatedAt: spawnedNow,
             };
 
+            clearTaskSyncError();
+            clearSubtaskSyncError();
             tasks$[newRecordID].set(newTask as any);
 
             for (const st of spawned.subtasks) {
@@ -335,6 +380,15 @@ export const useTaskStore = create<TaskStore>((set, get) => ({
                     createdAt: spawnedNow,
                     updatedAt: spawnedNow,
                 } as any);
+            }
+
+            const childSaved = await waitForTaskWritesToSettle();
+            const subSaved = spawned.subtasks.length > 0 ? await waitForSubtaskWritesToSettle() : { saved: true, error: null };
+            const failed = !childSaved.saved ? childSaved : !subSaved.saved ? subSaved : null;
+            if (failed) {
+                const spawnError = writeErrorMessage('save the next occurrence', failed);
+                set({ error: spawnError });
+                return { success: true, spawnedTask: newTask, spawnError };
             }
 
             return { success: true, spawnedTask: newTask };
@@ -355,8 +409,50 @@ export const useTaskStore = create<TaskStore>((set, get) => ({
             return false;
         }
 
+        // Read before writing: `task` may be the live record, which the write changes.
+        const wasCompleted = task.status === 'completed';
+        const wasRecurring = task.isRecurring;
+        clearTaskSyncError();
+        clearSubtaskSyncError();
         tasks$[id].assign({ status: 'open', completedAt: null, updatedAt: Date.now() } as any);
-        set({ error: null });
+
+        // Completing a recurring task spawned the next occurrence under a
+        // deterministic id. Reopening the parent must not leave both open, so an
+        // untouched child is removed; one the user has worked on is kept.
+        let notice: string | null = null;
+        let removedSubtasks = false;
+        if (wasRecurring && wasCompleted) {
+            const childID = recurringChildRecordID(id);
+            const child = tasks$[childID]?.peek?.() as Task | undefined;
+            if (child) {
+                const childSubtasks = liveSubtasksOf(childID);
+                const untouched =
+                    child.status === 'open' &&
+                    child.updatedAt === child.createdAt &&
+                    childSubtasks.every((st) => !st.isCompleted && st.updatedAt === st.createdAt);
+                if (untouched) {
+                    for (const st of childSubtasks) subtasks$[st.recordID].delete();
+                    removedSubtasks = childSubtasks.length > 0;
+                    tasks$[childID].delete();
+                } else {
+                    notice = 'Task reopened. The next occurrence was kept because it has already been changed.';
+                }
+            }
+        }
+
+        const saved = await waitForTaskWritesToSettle();
+        if (!saved.saved) {
+            setTaskWriteError(set, 'reopen task', saved);
+            return false;
+        }
+        if (removedSubtasks) {
+            const subSaved = await waitForSubtaskWritesToSettle();
+            if (!subSaved.saved) {
+                setSubtaskWriteError(set, 'reopen task', subSaved);
+                return false;
+            }
+        }
+        set({ error: notice });
         return true;
     },
 
@@ -409,7 +505,7 @@ export const useTaskStore = create<TaskStore>((set, get) => ({
             }
         }
 
-        const existing = get().subtasks[taskID] || [];
+        const existing = liveSubtasksOf(taskID);
         if (existing.length >= 50) {
             set({ error: 'Maximum of 50 subtasks per task reached' });
             return null;
@@ -431,7 +527,13 @@ export const useTaskStore = create<TaskStore>((set, get) => ({
             updatedAt: now,
         };
 
+        clearSubtaskSyncError();
         subtasks$[newSubtask.recordID].set(newSubtask as any);
+        const saved = await waitForSubtaskWritesToSettle();
+        if (!saved.saved) {
+            setSubtaskWriteError(set, 'add subtask', saved);
+            return null;
+        }
         set({ error: null });
         return newSubtask;
     },
@@ -449,11 +551,16 @@ export const useTaskStore = create<TaskStore>((set, get) => ({
             return false;
         }
 
-        subtasks$[subtaskID].set({
-            ...found.subtask,
+        clearSubtaskSyncError();
+        subtasks$[subtaskID].assign({
             isCompleted: !found.subtask.isCompleted,
             updatedAt: Date.now(),
         } as any);
+        const saved = await waitForSubtaskWritesToSettle();
+        if (!saved.saved) {
+            setSubtaskWriteError(set, 'update subtask', saved);
+            return false;
+        }
         set({ error: null });
         return true;
     },
@@ -477,7 +584,13 @@ export const useTaskStore = create<TaskStore>((set, get) => ({
             return false;
         }
 
-        subtasks$[subtaskID].assign({ title, updatedAt: Date.now() } as any);
+        clearSubtaskSyncError();
+        subtasks$[subtaskID].assign({ title: title.trim(), updatedAt: Date.now() } as any);
+        const saved = await waitForSubtaskWritesToSettle();
+        if (!saved.saved) {
+            setSubtaskWriteError(set, 'update subtask', saved);
+            return false;
+        }
         set({ error: null });
         return true;
     },
@@ -493,7 +606,13 @@ export const useTaskStore = create<TaskStore>((set, get) => ({
             }
         }
 
+        clearSubtaskSyncError();
         subtasks$[subtaskID].delete();
+        const saved = await waitForSubtaskWritesToSettle();
+        if (!saved.saved) {
+            setSubtaskWriteError(set, 'delete subtask', saved);
+            return false;
+        }
         set({ error: null });
         return true;
     },

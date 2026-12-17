@@ -48,7 +48,9 @@ export function recurringSpawnConfirmation(dueDate: number | null): string {
  * Calculates the next due date for a recurring task based on the recurrence anchor.
  *
  * Rules:
- * - If anchor is "due_date" and originalDueDate is set: add duration to originalDueDate
+ * - If anchor is "due_date" and originalDueDate is set: add duration to originalDueDate;
+ *   if that is not after completedAt (completed late), keep adding the interval
+ *   (originalDueDate + n * interval) until the result is after completedAt
  * - If anchor is "due_date" and originalDueDate is null: add duration to completedAt (fallback)
  * - If anchor is "completed_date": add duration to completedAt
  */
@@ -59,17 +61,35 @@ export function calculateNextDueDate(
     interval: number,
     unit: 'minutes' | 'hours' | 'days' | 'weeks' | 'months'
 ): number {
-    let baseDate: number;
-
     if (anchor === 'due_date' && originalDueDate !== null) {
-        baseDate = originalDueDate;
-    } else {
-        // anchor is "completed_date", or anchor is "due_date" but dueDate is null (fallback)
-        baseDate = completedAt;
+        const first = dayjs(originalDueDate).add(interval, unit).valueOf();
+        if (first > completedAt) return first;
+
+        // Completed late: skip ahead so the next occurrence is in the future,
+        // keeping the original weekday / time of day (originalDueDate + n * interval).
+        if (unit === 'minutes' || unit === 'hours') {
+            const stepMs = interval * (unit === 'minutes' ? MINUTE_MS : HOUR_MS);
+            const n = Math.floor((completedAt - originalDueDate) / stepMs) + 1;
+            return originalDueDate + n * stepMs;
+        }
+
+        for (let n = 2; n <= MAX_SKIP_ITERATIONS; n++) {
+            const candidate = dayjs(originalDueDate).add(interval * n, unit).valueOf();
+            if (candidate > completedAt) return candidate;
+        }
+        // Safety cap reached (a tiny interval and a very old due date): restart
+        // from the completion time rather than looping further.
+        return dayjs(completedAt).add(interval, unit).valueOf();
     }
 
-    return dayjs(baseDate).add(interval, unit).valueOf();
+    // anchor is "completed_date", or anchor is "due_date" but dueDate is null (fallback)
+    return dayjs(completedAt).add(interval, unit).valueOf();
 }
+
+const MINUTE_MS = 60 * 1000;
+const HOUR_MS = 60 * MINUTE_MS;
+/** Upper bound on skip-ahead steps for days/weeks/months. */
+export const MAX_SKIP_ITERATIONS = 1000;
 
 /**
  * Spawns a new recurring task from a completed task.
