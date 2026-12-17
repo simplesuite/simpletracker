@@ -18,6 +18,22 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+      - name: Check the mobile app versions agree
+        run: |
+          set -eu
+          app=$(jq -r .expo.version apps/mobile/app.json)
+          code=$(jq -r .expo.android.versionCode apps/mobile/app.json)
+          pkg=$(jq -r .version apps/mobile/package.json | sed 's/^v//')
+          if [ "$app" != "$pkg" ]; then
+            echo "apps/mobile/app.json version ($app) and apps/mobile/package.json version ($pkg) differ" >&2
+            exit 1
+          fi
+          IFS=. read -r major minor patch <<< "${app%%-*}"
+          expected=$(( major * 10000 + minor * 100 + patch ))
+          if [ "$code" != "$expected" ]; then
+            echo "versionCode is $code but version $app needs $expected (major*10000 + minor*100 + patch)" >&2
+            exit 1
+          fi
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
