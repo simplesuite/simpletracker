@@ -39,9 +39,12 @@ export async function initializeSupabase(): Promise<void> {
     try {
         const parsed = JSON.parse(raw) as { url?: string; anonKey?: string };
         if (!parsed.url || !parsed.anonKey) return;
+        // Build the client first. If the saved values are unusable, keep the
+        // build-time backend and the exported URL/key must keep describing it.
+        const client = createSupabaseClient(parsed.url, parsed.anonKey);
         SUPABASE_URL = parsed.url;
         SUPABASE_KEY = parsed.anonKey;
-        supabase = createSupabaseClient(SUPABASE_URL, SUPABASE_KEY);
+        supabase = client;
     } catch {
         // Ignore malformed local configuration and retain the build-time backend.
     }

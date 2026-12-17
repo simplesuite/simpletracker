@@ -19,19 +19,30 @@ import Stack from "@mui/material/Stack";
 import ArrowBackIcon from '@mui/icons-material/ArrowBack';
 import IconButton from '@mui/material/IconButton';
 import logo from "../logo.png";
+import { checkBackendReachable, clearLocalData, validateBackendKey, validateBackendUrl } from '@simpletracker/core';
 import {
     setCustomSupabaseConfig,
     resetToProductionSupabase,
     isCustomSupabaseConfig,
     isSelfHostedConfig,
+    getSupabaseStorageKey,
 } from "../lib/supabase";
+
+function readSavedConfig(): { url?: string; key?: string } | null {
+    try {
+        const raw = localStorage.getItem('supabaseCustomConfig');
+        return raw ? JSON.parse(raw) : null;
+    } catch {
+        // A damaged saved value must not crash this page, which is the way to fix it.
+        return null;
+    }
+}
 
 export default function SupabaseConfigPage() {
     const navigate = useNavigate();
     const currentTheme = useGlobalStore(s => s.themeAtom);
 
-    const existingConfig = localStorage.getItem('supabaseCustomConfig');
-    const parsed = existingConfig ? JSON.parse(existingConfig) : null;
+    const parsed = readSavedConfig();
 
     const [mode, setMode] = React.useState<'production' | 'custom'>(
         isCustomSupabaseConfig() ? 'custom' : 'production'
@@ -41,6 +52,7 @@ export default function SupabaseConfigPage() {
     const [vapidKey, setVapidKey] = React.useState(localStorage.getItem('vapidPublicKey') || '');
     const [saved, setSaved] = React.useState(false);
     const [error, setError] = React.useState('');
+    const [checking, setChecking] = React.useState(false);
 
     const [actTheme, setTheme] = React.useState(themes.darkTheme);
     React.useEffect(() => {
@@ -51,41 +63,67 @@ export default function SupabaseConfigPage() {
         }
     }, [currentTheme]);
 
-    function handleSave() {
+    // The app keeps one backend client for its whole run, so a change only takes
+    // effect after a reload. Forget the old backend's sign-in and local copy of
+    // the data first so nothing from one backend is shown under another.
+    async function leaveCurrentBackend() {
+        try { await clearLocalData(); } catch { /* best-effort */ }
+        try { localStorage.removeItem(getSupabaseStorageKey()); } catch { /* best-effort */ }
+    }
+
+    function reloadToLogin() {
+        setSaved(true);
+        window.setTimeout(() => window.location.assign('/login'), 800);
+    }
+
+    async function handleSave() {
+        if (checking) return;
         setError('');
         setSaved(false);
 
         if (mode === 'production') {
+            await leaveCurrentBackend();
             resetToProductionSupabase();
             localStorage.removeItem('vapidPublicKey');
-            setSaved(true);
+            reloadToLogin();
             return;
         }
 
-        // Validate custom inputs
-        if (!url.trim()) {
-            setError('Supabase URL is required.');
+        const urlCheck = validateBackendUrl(url);
+        if (!urlCheck.valid) {
+            setError(urlCheck.error);
             return;
         }
-        if (!apiKey.trim()) {
-            setError('Supabase API Key is required.');
+        const keyCheck = validateBackendKey(apiKey);
+        if (!keyCheck.valid) {
+            setError(keyCheck.error);
             return;
         }
+        if (urlCheck.isHttp && window.location.protocol === 'https:') {
+            setError('This page is loaded over https, so your browser will block an http backend. Use the backend\'s https address, or open this app over http on your local network.');
+            return;
+        }
+
+        setChecking(true);
         try {
-            new URL(url.trim());
-        } catch {
-            setError('Please enter a valid URL.');
-            return;
-        }
+            const reachable = await checkBackendReachable(urlCheck.url, keyCheck.key);
+            if (!reachable.ok) {
+                setError(reachable.error);
+                return;
+            }
 
-        setCustomSupabaseConfig(url.trim(), apiKey.trim());
-        // Save VAPID public key if provided (optional — needed for push notifications)
-        if (vapidKey.trim()) {
-            localStorage.setItem('vapidPublicKey', vapidKey.trim());
-        } else {
-            localStorage.removeItem('vapidPublicKey');
+            await leaveCurrentBackend();
+            setCustomSupabaseConfig(urlCheck.url, keyCheck.key);
+            // Save VAPID public key if provided (optional — needed for push notifications)
+            if (vapidKey.trim()) {
+                localStorage.setItem('vapidPublicKey', vapidKey.trim());
+            } else {
+                localStorage.removeItem('vapidPublicKey');
+            }
+            reloadToLogin();
+        } finally {
+            setChecking(false);
         }
-        setSaved(true);
     }
 
     return (
@@ -213,7 +251,7 @@ export default function SupabaseConfigPage() {
                         {saved && (
                             <Grid size={12}>
                                 <Alert severity="success">
-                                    Configuration saved. Return to login to sign in.
+                                    Configuration saved. Reloading the app…
                                 </Alert>
                             </Grid>
                         )}
@@ -223,9 +261,10 @@ export default function SupabaseConfigPage() {
                                 fullWidth
                                 variant='contained'
                                 onClick={handleSave}
+                                disabled={checking || saved}
                                 sx={{ mt: 1 }}
                             >
-                                Save Configuration
+                                {checking ? 'Checking backend…' : 'Save Configuration'}
                             </Button>
                         </Grid>
 
