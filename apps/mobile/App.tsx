@@ -1,6 +1,7 @@
 import './global.css';
-import { useCallback, useEffect, useState } from 'react';
-import { ActivityIndicator, AppState, View } from 'react-native';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { ActivityIndicator, Alert, AppState, Linking, View } from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { StatusBar } from 'expo-status-bar';
 import { createNavigationContainerRef, getFocusedRouteNameFromRoute, NavigationContainer, DefaultTheme as NavigationLightTheme, DarkTheme as NavigationDarkTheme, type RouteProp } from '@react-navigation/native';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
@@ -11,6 +12,7 @@ import { setSyncEnabled, refreshOnResume, useNoteStore, useOfflineStore, useTask
 import { getUiTheme } from '@simpletracker/ui';
 import { supabase } from './src/lib/supabase';
 import { useAuthStore } from './src/store/authStore';
+import { isRecentResetRequest, parseAuthLink, RESET_REQUESTED_KEY } from './src/lib/authLinks';
 import { useThemeStore } from './src/store/themeStore';
 import { NotesStack } from './src/navigation/NotesStack';
 import { TasksStack } from './src/navigation/TasksStack';
@@ -64,6 +66,9 @@ export default function App() {
     const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
     const tasks = useTaskStore((s) => s.tasks);
     const setSession = useAuthStore((s) => s.setSession);
+    const recovering = useAuthStore((s) => s.recovering);
+    const setRecovering = useAuthStore((s) => s.setRecovering);
+    const lastAuthLink = useRef<string | null>(null);
     const [ready, setReady] = useState(false);
     const [navigationReady, setNavigationReady] = useState(false);
     const [pendingTaskID, setPendingTaskID] = useState<string | null>(null);
@@ -94,6 +99,44 @@ export default function App() {
     useEffect(() => {
         openPendingTask();
     }, [openPendingTask]);
+
+    // Opens simpletracker://reset-password links from the password reset email.
+    const handleAuthLink = useCallback(async (url: string | null) => {
+        const link = parseAuthLink(url);
+        if (!link || url === lastAuthLink.current) return;
+        lastAuthLink.current = url;
+        if (link.kind === 'error') {
+            Alert.alert('Reset link problem', link.message);
+            return;
+        }
+        // Only accept a link after this device asked for a reset, so another app
+        // cannot sign the user in to someone else's account with a crafted link.
+        const requestedAt = await AsyncStorage.getItem(RESET_REQUESTED_KEY);
+        if (!isRecentResetRequest(requestedAt)) {
+            Alert.alert(
+                'Reset link not accepted',
+                'Request a new password reset from the sign-in screen, then open the link in that email on this device.',
+            );
+            return;
+        }
+        setRecovering(true);
+        const { error } = link.kind === 'recovery'
+            ? await supabase.auth.setSession({ access_token: link.accessToken, refresh_token: link.refreshToken })
+            : await supabase.auth.exchangeCodeForSession(link.code);
+        if (error) {
+            setRecovering(false);
+            Alert.alert('Reset link problem', error.message);
+            return;
+        }
+        await AsyncStorage.removeItem(RESET_REQUESTED_KEY);
+    }, [setRecovering]);
+
+    useEffect(() => {
+        if (!ready) return;
+        void Linking.getInitialURL().then(handleAuthLink);
+        const subscription = Linking.addEventListener('url', ({ url }) => { void handleAuthLink(url); });
+        return () => subscription.remove();
+    }, [ready, handleAuthLink]);
 
     useEffect(() => {
         const apply = (userId: string | null) => {
@@ -163,7 +206,7 @@ export default function App() {
             <StatusBar style={effectiveTheme === 'dark' ? 'light' : 'dark'} />
             {isAuthenticated ? <SyncStatusBanner /> : null}
             <NavigationContainer ref={navigationRef} onReady={() => setNavigationReady(true)} theme={navigationTheme}>
-                {isAuthenticated ? (
+                {isAuthenticated && !recovering ? (
                     <Tab.Navigator
                         tabBar={(props) => <FloatingTabBar {...props} />}
                         screenOptions={{
@@ -177,7 +220,7 @@ export default function App() {
                         <Tab.Screen name="Projects" component={ProjectsStack} options={(props) => ({ tabBarAccessibilityLabel: 'Projects', tabBarIcon: ({ color, size }) => <MaterialCommunityIcons name="folder-outline" color={color} size={size} />, ...tabScreenOptions(props) })} />
                         <Tab.Screen name="Settings" component={SettingsStack} options={{ tabBarAccessibilityLabel: 'Settings', tabBarIcon: ({ color, size }) => <MaterialCommunityIcons name="cog-outline" color={color} size={size} /> }} />
                     </Tab.Navigator>
-                ) : <AuthStack />}
+                ) : <AuthStack key={recovering ? 'recovery' : 'auth'} initialRouteName={recovering ? 'ResetPassword' : undefined} />}
             </NavigationContainer>
         </SafeAreaProvider>
     );

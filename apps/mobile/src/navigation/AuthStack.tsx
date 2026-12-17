@@ -9,12 +9,13 @@ import type { AuthStackParamList } from './types';
 
 const Stack = createNativeStackNavigator<AuthStackParamList>();
 
-export function AuthStack() {
+export function AuthStack({ initialRouteName }: { initialRouteName?: keyof AuthStackParamList }) {
     const { effectiveTheme } = useThemeStore();
     const theme = getUiTheme(effectiveTheme);
 
     return (
         <Stack.Navigator
+            initialRouteName={initialRouteName}
             screenOptions={{
                 contentStyle: { backgroundColor: theme.background },
                 headerStyle: { backgroundColor: theme.surface },

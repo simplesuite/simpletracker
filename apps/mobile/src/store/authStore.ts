@@ -8,12 +8,17 @@ import { create } from 'zustand';
 interface AuthState {
     userId: string;
     isAuthenticated: boolean;
+    /** True while the user is choosing a new password after opening a reset link. */
+    recovering: boolean;
     setSession: (userId: string | null) => void;
+    setRecovering: (recovering: boolean) => void;
 }
 
 export const useAuthStore = create<AuthState>((set) => ({
     userId: '',
     isAuthenticated: false,
+    recovering: false,
     setSession: (userId) =>
         set({ userId: userId ?? '', isAuthenticated: !!userId }),
+    setRecovering: (recovering) => set({ recovering }),
 }));

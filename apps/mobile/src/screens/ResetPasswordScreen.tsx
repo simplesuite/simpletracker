@@ -4,8 +4,9 @@ import { Button, Card, Text, TextField, getUiTheme } from '@simpletracker/ui';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { supabase } from '../lib/supabase';
 import { useThemeStore } from '../store/themeStore';
+import { useAuthStore } from '../store/authStore';
 
-export function ResetPasswordScreen({ navigation }: { navigation: any }) {
+export function ResetPasswordScreen() {
     const { effectiveTheme } = useThemeStore();
     const theme = getUiTheme(effectiveTheme);
     const [newPassword, setNewPassword] = useState('');
@@ -14,6 +15,7 @@ export function ResetPasswordScreen({ navigation }: { navigation: any }) {
     const [loading, setLoading] = useState(false);
     const [success, setSuccess] = useState(false);
     const [showPassword, setShowPassword] = useState(false);
+    const setRecovering = useAuthStore((s) => s.setRecovering);
 
     const validatePassword = (value: string) => value.length >= 8;
 
@@ -51,8 +53,8 @@ export function ResetPasswordScreen({ navigation }: { navigation: any }) {
                             <Text variant="titleLarge" style={{ color: theme.primary }}>✓</Text>
                         </View>
                         <Text variant="headline" className="mb-2 text-center">Password updated</Text>
-                        <Text variant="body" className="mb-5 text-center">Your password has been reset successfully. You can now sign in with your new password.</Text>
-                        <Button onPress={() => navigation.navigate('SignIn')}>Go to sign in</Button>
+                        <Text variant="body" className="mb-5 text-center">Your password has been reset successfully. You are signed in with your new password.</Text>
+                        <Button onPress={() => setRecovering(false)}>Continue</Button>
                     </Card>
                 </View>
             </KeyboardAvoidingView>
