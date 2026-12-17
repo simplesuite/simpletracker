@@ -1,7 +1,9 @@
 import { useState } from 'react';
 import { KeyboardAvoidingView, Platform, View } from 'react-native';
 import { Button, Card, Text, TextField, getUiTheme } from '@simpletracker/ui';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { supabase } from '../lib/supabase';
+import { RESET_REQUESTED_KEY } from '../lib/authLinks';
 import { useThemeStore } from '../store/themeStore';
 
 export function ForgotPasswordScreen({ navigation }: { navigation: any }) {
@@ -29,6 +31,7 @@ export function ForgotPasswordScreen({ navigation }: { navigation: any }) {
                 setError(resetError.message);
                 return;
             }
+            await AsyncStorage.setItem(RESET_REQUESTED_KEY, String(Date.now()));
             setSubmitted(true);
         } catch (err: any) {
             setError(err.message || 'Something went wrong');
