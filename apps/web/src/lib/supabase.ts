@@ -47,24 +47,8 @@ const config = getSupabaseConfig();
 let SUPABASE_URL = config.url;
 let SUPABASE_KEY = config.key;
 
-let supabase: SupabaseClient = createClient(SUPABASE_URL, SUPABASE_KEY, {
-    db: { schema: 'public' },
-    auth: {
-        autoRefreshToken: true,
-        persistSession: true,
-        detectSessionInUrl: true,
-    },
-});
-
-/**
- * Reinitialize the Supabase client with a custom URL and key.
- * Stores the config in localStorage so it persists across reloads.
- */
-export function setCustomSupabaseConfig(url: string, key: string) {
-    localStorage.setItem('supabaseCustomConfig', JSON.stringify({ url, key }));
-    SUPABASE_URL = url;
-    SUPABASE_KEY = key;
-    supabase = createClient(url, key, {
+function buildClient(url: string, key: string): SupabaseClient {
+    return createClient(url, key, {
         db: { schema: 'public' },
         auth: {
             autoRefreshToken: true,
@@ -74,22 +58,36 @@ export function setCustomSupabaseConfig(url: string, key: string) {
     });
 }
 
+let supabase: SupabaseClient;
+try {
+    supabase = buildClient(SUPABASE_URL, SUPABASE_KEY);
+} catch {
+    // A saved backend that cannot be used must not leave the whole app unusable
+    // (a blank page with no way to reach the settings screen). Drop it and fall
+    // back to the default backend.
+    localStorage.removeItem('supabaseCustomConfig');
+    const fallback = getSupabaseConfig();
+    SUPABASE_URL = fallback.url;
+    SUPABASE_KEY = fallback.key;
+    supabase = buildClient(SUPABASE_URL, SUPABASE_KEY);
+}
+
 /**
- * Reset to the production Supabase backend (or the self-hosted config if set).
+ * Save a custom backend. Stored in localStorage so it persists across reloads.
+ * The running client is NOT replaced: the stores in @simpletracker/core hold the
+ * client that was passed to them at startup, so swapping only this one would
+ * leave the app talking to two backends. Callers must reload the page afterwards.
+ */
+export function setCustomSupabaseConfig(url: string, key: string) {
+    localStorage.setItem('supabaseCustomConfig', JSON.stringify({ url, key }));
+}
+
+/**
+ * Forget the custom backend so the production (or self-hosted) one is used.
+ * Callers must reload the page afterwards, as with setCustomSupabaseConfig.
  */
 export function resetToProductionSupabase() {
     localStorage.removeItem('supabaseCustomConfig');
-    const resolved = getSupabaseConfig();
-    SUPABASE_URL = resolved.url;
-    SUPABASE_KEY = resolved.key;
-    supabase = createClient(SUPABASE_URL, SUPABASE_KEY, {
-        db: { schema: 'public' },
-        auth: {
-            autoRefreshToken: true,
-            persistSession: true,
-            detectSessionInUrl: true,
-        },
-    });
 }
 
 /**

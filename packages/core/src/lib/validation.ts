@@ -71,3 +71,22 @@ export function validateNoteBody(body: string): ValidationResult {
     }
     return { valid: true };
 }
+
+export const RECURRENCE_UNITS = ['minutes', 'hours', 'days', 'weeks', 'months'] as const;
+export const MAX_RECURRENCE_INTERVAL = 1000;
+
+/**
+ * Validates a recurrence setting: the interval must be a whole number from 1 to
+ * 1000 and the unit one of the supported units. An interval of 0 or less would
+ * silently stop the series or spawn tasks in the past, and a fractional one
+ * produces odd due dates.
+ */
+export function validateRecurrence(interval: unknown, unit: unknown): ValidationResult {
+    if (typeof interval !== 'number' || !Number.isInteger(interval) || interval < 1 || interval > MAX_RECURRENCE_INTERVAL) {
+        return { valid: false, error: `Repeat interval must be a whole number from 1 to ${MAX_RECURRENCE_INTERVAL}` };
+    }
+    if (typeof unit !== 'string' || !(RECURRENCE_UNITS as readonly string[]).includes(unit)) {
+        return { valid: false, error: 'Repeat unit must be minutes, hours, days, weeks or months' };
+    }
+    return { valid: true };
+}

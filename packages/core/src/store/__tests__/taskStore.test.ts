@@ -466,6 +466,38 @@ describe('Property 12: Mutations Update Timestamp', () => {
         expect((tasks$ as any)[id].peek()).toMatchObject({ status: 'open', completedAt: null, body: 'keep me' });
     });
 
+    it('updateTask rejects an invalid repeat setting and leaves the task unchanged', async () => {
+        resetStoreState();
+        const task = await useTaskStore.getState().createTask('Water plants');
+        expect(task).not.toBeNull();
+        const id = task!.recordID;
+
+        for (const fields of [
+            { isRecurring: true, recurrenceInterval: 0, recurrenceUnit: 'days' as const },
+            { isRecurring: true, recurrenceInterval: -3, recurrenceUnit: 'days' as const },
+            { isRecurring: true, recurrenceInterval: 1.5, recurrenceUnit: 'days' as const },
+            { isRecurring: true, recurrenceInterval: 2, recurrenceUnit: 'fortnights' as never },
+            { isRecurring: true, recurrenceInterval: null, recurrenceUnit: null },
+        ]) {
+            expect(await useTaskStore.getState().updateTask(id, { ...fields })).toBe(false);
+            expect(useTaskStore.getState().error).toMatch(/Repeat/);
+            expect(useTaskStore.getState().tasks.find((t) => t.recordID === id)!.isRecurring).toBe(false);
+        }
+    });
+
+    it('updateTask accepts a valid repeat setting, and turning repeat off needs none', async () => {
+        resetStoreState();
+        const task = await useTaskStore.getState().createTask('Water plants');
+        const id = task!.recordID;
+
+        expect(await useTaskStore.getState().updateTask(id, { isRecurring: true, recurrenceInterval: 2, recurrenceUnit: 'weeks' })).toBe(true);
+        expect(useTaskStore.getState().tasks.find((t) => t.recordID === id)!.recurrenceInterval).toBe(2);
+
+        expect(await useTaskStore.getState().updateTask(id, { isRecurring: false, recurrenceInterval: null, recurrenceUnit: null })).toBe(true);
+        // A title-only edit never re-checks the repeat setting.
+        expect(await useTaskStore.getState().updateTask(id, { title: 'Water the plants' })).toBe(true);
+    });
+
     it('updateTask increases updatedAt for title changes', async () => {
         await fc.assert(
             fc.asyncProperty(validTitleArb, newTitleArb, async (originalTitle, newTitle) => {
