@@ -59,12 +59,10 @@ export default function LoginPage() {
                 }
             )
             localStorage.setItem('fullName', users[0].fullName)
-            if (errorText === '') {
-                navigate("/notes", { replace: true });
-                setSnackSev('success')
-                setSnackText('Login Successful')
-                setSnackOpen(true)
-            }
+            navigate("/notes", { replace: true });
+            setSnackSev('success')
+            setSnackText('Login Successful')
+            setSnackOpen(true)
             setLoadingOpen(false)
             return
         }
@@ -89,7 +87,7 @@ export default function LoginPage() {
             userType: 'free',
         })
         localStorage.setItem('fullName', fullName)
-        navigate("/budget", { replace: true });
+        navigate("/notes", { replace: true });
         setSnackSev('success')
         setSnackText('Login Successful')
         setSnackOpen(true)
