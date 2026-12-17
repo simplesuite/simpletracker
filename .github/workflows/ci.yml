@@ -24,6 +24,6 @@ jobs:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm --filter @simpletracker/core --filter @simpletracker/web test
+      - run: pnpm --filter @simpletracker/core --filter @simpletracker/web --filter @simpletracker/mobile test
       - run: pnpm typecheck
       - run: pnpm web:build

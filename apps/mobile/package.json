@@ -8,7 +8,7 @@
     "android": "expo run:android",
     "ios": "expo run:ios",
     "typecheck": "tsc --noEmit",
-    "test": "echo \"no mobile tests yet\" && exit 0"
+    "test": "vitest run"
   },
   "dependencies": {
     "@expo/ui": "~57.0.17",
@@ -46,6 +46,7 @@
   },
   "devDependencies": {
     "@types/react": "~19.2.17",
-    "typescript": "~6.0.3"
+    "typescript": "~6.0.3",
+    "vitest": "^4.1.11"
   }
 }
