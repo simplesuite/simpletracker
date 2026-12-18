@@ -13,6 +13,8 @@ export function SignInScreen({ navigation }: { navigation: any }) {
     const [email, setEmail] = useState('');
     const [password, setPassword] = useState('');
     const [error, setError] = useState<string | null>(null);
+    // Backend dialog errors are kept apart from the sign-in error on the card.
+    const [backendError, setBackendError] = useState<string | null>(null);
     const [loading, setLoading] = useState(false);
     const [backendDialogOpen, setBackendDialogOpen] = useState(false);
     const [backendUrl, setBackendUrl] = useState('');
@@ -41,27 +43,33 @@ export function SignInScreen({ navigation }: { navigation: any }) {
     const openBackendSettings = () => {
         setBackendUrl(usingCustomBackend ? SUPABASE_URL : '');
         setBackendKey('');
-        setError(null);
+        setBackendError(null);
         setBackendDialogOpen(true);
+    };
+
+    const closeBackendDialog = () => {
+        setBackendDialogOpen(false);
+        setBackendError(null);
+        setBackendKey('');
     };
 
     const saveBackend = async () => {
         const urlCheck = validateBackendUrl(backendUrl);
         if (!urlCheck.valid) {
-            setError(urlCheck.error);
+            setBackendError(urlCheck.error);
             return;
         }
         const keyCheck = validateBackendKey(backendKey);
         if (!keyCheck.valid) {
-            setError(keyCheck.error);
+            setBackendError(keyCheck.error);
             return;
         }
         setBackendSaving(true);
-        setError(null);
+        setBackendError(null);
         try {
             const reachable = await checkBackendReachable(urlCheck.url, keyCheck.key);
             if (!reachable.ok) {
-                setError(urlCheck.isHttp
+                setBackendError(urlCheck.isHttp
                     ? `${reachable.error} Android and iOS may also block plain http addresses; use an https address if the server is correct.`
                     : reachable.error);
                 return;
@@ -72,7 +80,7 @@ export function SignInScreen({ navigation }: { navigation: any }) {
             setBackendDialogOpen(false);
             setBackendKey('');
         } catch {
-            setError('Unable to save the backend configuration.');
+            setBackendError('Unable to save the backend configuration.');
         } finally {
             setBackendSaving(false);
         }
@@ -90,7 +98,7 @@ export function SignInScreen({ navigation }: { navigation: any }) {
                         setRestartRequired(true);
                         setBackendDialogOpen(false);
                     } catch {
-                        setError('Unable to restore the production backend.');
+                        setBackendError('Unable to restore the production backend.');
                     }
                 }
             },
@@ -169,18 +177,18 @@ export function SignInScreen({ navigation }: { navigation: any }) {
 
             <Dialog
                 visible={backendDialogOpen}
-                onDismiss={() => setBackendDialogOpen(false)}
+                onDismiss={closeBackendDialog}
                 title="Backend settings"
                 actions={<>
                     <Button variant="text" compact onPress={resetBackend}>Use production</Button>
-                    <Button variant="text" compact onPress={() => setBackendDialogOpen(false)}>Cancel</Button>
+                    <Button variant="text" compact onPress={closeBackendDialog}>Cancel</Button>
                     <Button compact loading={backendSaving} onPress={saveBackend}>Save</Button>
                 </>}
             >
                 <Text variant="bodySmall" className="mb-3" style={{ color: theme.onSurfaceVariant }}>
                     Production is used by default. Configure a self-hosted backend only if needed. Changes apply after closing and reopening the app.
                 </Text>
-                {error ? <Text variant="bodySmall" className="mb-3" style={{ color: theme.error }}>{error}</Text> : null}
+                {backendError ? <Text variant="bodySmall" className="mb-3" style={{ color: theme.error }}>{backendError}</Text> : null}
                 <TextField
                     label="Self-hosted Supabase URL"
                     placeholder="https://your-server.example.com"

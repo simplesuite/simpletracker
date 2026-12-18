@@ -7,6 +7,8 @@ type ThemeMode = 'dark' | 'light' | 'system';
 interface ThemeState {
     themeMode: ThemeMode;
     effectiveTheme: 'dark' | 'light';
+    /** True once the saved preference has been read (or failed to read). */
+    hydrated: boolean;
     setThemeMode: (themeMode: ThemeMode) => void;
 }
 
@@ -18,6 +20,7 @@ let preferenceWasSelected = false;
 export const useThemeStore = create<ThemeState>((set) => ({
     themeMode: 'system',
     effectiveTheme: getSystemTheme(),
+    hydrated: false,
     setThemeMode: (themeMode) => {
         preferenceWasSelected = true;
         const effectiveTheme = themeMode === 'system'
@@ -36,11 +39,14 @@ Appearance.addChangeListener(({ colorScheme }) => {
     }
 });
 
-// Restore the user's preference without delaying app startup.
+// Restore the user's preference. The app waits for `hydrated` before its first
+// render so a saved dark or light choice never flashes the system theme first.
 void AsyncStorage.getItem('themeMode').then((saved) => {
     if (!preferenceWasSelected && (saved === 'dark' || saved === 'light' || saved === 'system')) {
         useThemeStore.getState().setThemeMode(saved);
     }
 }).catch(() => {
     // Use the system theme when no persisted preference is available.
+}).finally(() => {
+    useThemeStore.setState({ hydrated: true });
 });
