@@ -5,6 +5,7 @@ import {
     spawnRecurringTask,
     recurringChildRecordID,
     recurringChildSubtaskRecordID,
+    MAX_SKIP_ITERATIONS,
 } from '../recurrence';
 import type { Task, Subtask } from '../../types';
 
@@ -64,7 +65,7 @@ describe('spawnRecurringTask', () => {
         recurrenceInterval: 1,
         recurrenceUnit: 'weeks',
         recurrenceAnchor: 'due_date',
-        completedAt: now,
+        completedAt: dayjs('2024-01-16').valueOf(),
         createdAt: now - 100000,
         updatedAt: now,
     };
@@ -218,11 +219,59 @@ describe('calculateNextDueDate with fixed dates', () => {
         expect(parts(mar)).toEqual([2026, 3, 28, 9, 0]);
     });
 
-    it('can produce a due date that is already in the past when a task is completed late', () => {
+    it('skips ahead to a future date when a weekly task is completed 3 weeks late', () => {
         const due = local(2026, 3, 1, 9);
-        const completed = local(2026, 3, 22, 9);
+        const completed = local(2026, 3, 22, 9, 30);
         const next = calculateNextDueDate('due_date', due, completed, 1, 'weeks');
-        expect(parts(next)).toEqual([2026, 3, 8, 9, 0]);
-        expect(next).toBeLessThan(completed);
+        // Mar 1 + 4 weeks = Mar 29, same weekday (Sunday) and 09:00.
+        expect(parts(next)).toEqual([2026, 3, 29, 9, 0]);
+        expect(new Date(next).getDay()).toBe(new Date(due).getDay());
+        expect(next).toBeGreaterThan(completed);
+    });
+
+    it('is strictly after completedAt when completed exactly on a due boundary', () => {
+        const due = local(2026, 3, 1, 9);
+        const completed = local(2026, 3, 8, 9);
+        expect(parts(calculateNextDueDate('due_date', due, completed, 1, 'weeks'))).toEqual([2026, 3, 15, 9, 0]);
+    });
+
+    it('leaves a task completed on time unchanged', () => {
+        const due = local(2026, 3, 1, 9);
+        expect(parts(calculateNextDueDate('due_date', due, local(2026, 3, 1, 8), 1, 'weeks'))).toEqual([2026, 3, 8, 9, 0]);
+        expect(parts(calculateNextDueDate('due_date', due, local(2026, 2, 20, 8), 1, 'weeks'))).toEqual([2026, 3, 8, 9, 0]);
+    });
+
+    it('skips ahead for days and months keeping the wall-clock time across DST', () => {
+        expect(parts(calculateNextDueDate('due_date', local(2026, 3, 1, 9), local(2026, 3, 10, 12), 2, 'days'))).toEqual([2026, 3, 11, 9, 0]);
+        expect(parts(calculateNextDueDate('due_date', local(2026, 1, 15, 9), local(2026, 4, 20, 9), 1, 'months'))).toEqual([2026, 5, 15, 9, 0]);
+    });
+
+    it('skips ahead arithmetically for hours and minutes', () => {
+        const due = local(2026, 3, 1, 9);
+        const hour = 60 * 60 * 1000;
+        const completed = due + 10 * hour + 5;
+        expect(calculateNextDueDate('due_date', due, completed, 4, 'hours')).toBe(due + 12 * hour);
+        const min = 60 * 1000;
+        expect(calculateNextDueDate('due_date', due, due + 100 * min, 30, 'minutes')).toBe(due + 120 * min);
+        // exact boundary moves to the following slot
+        expect(calculateNextDueDate('due_date', due, due + 60 * min, 30, 'minutes')).toBe(due + 90 * min);
+    });
+
+    it('computes hour skips in constant time for a very old due date', () => {
+        const due = local(2000, 1, 1, 0);
+        const completed = local(2026, 3, 1, 0);
+        const next = calculateNextDueDate('due_date', due, completed, 1, 'minutes');
+        expect(next).toBeGreaterThan(completed);
+        expect(next - completed).toBeLessThanOrEqual(60 * 1000);
+    });
+
+    it('stops after MAX_SKIP_ITERATIONS and restarts from the completion time', () => {
+        const due = local(2000, 1, 1, 9);
+        const completed = local(2026, 3, 1, 9);
+        // Daily task ~9,500 days late: beyond the cap.
+        const next = calculateNextDueDate('due_date', due, completed, 1, 'days');
+        expect(MAX_SKIP_ITERATIONS).toBe(1000);
+        expect(next).toBeGreaterThan(completed);
+        expect(parts(next)).toEqual([2026, 3, 2, 9, 0]);
     });
 });
