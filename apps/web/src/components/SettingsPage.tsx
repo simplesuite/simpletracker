@@ -235,14 +235,21 @@ export default function SettingsPage() {
                 setNotificationsEnabled(true);
                 setNotificationsPrompted(true);
                 // Also subscribe to server-side push notifications
+                let pushOk = false;
                 if (pushSupported()) {
-                    const pushOk = await subscribeToPush();
+                    pushOk = await subscribeToPush();
                     if (pushOk) {
                         useNotificationStore.getState().setPushEnabled(true);
                     }
                 }
-                setSnackSev('success');
-                setSnackText('Notifications enabled');
+                if (pushOk) {
+                    setSnackSev('success');
+                    setSnackText('Notifications enabled');
+                } else {
+                    useNotificationStore.getState().setPushEnabled(false);
+                    setSnackSev('warning');
+                    setSnackText('Local notifications are on, but push is not enabled, so you will not be notified when the app is closed.');
+                }
                 setSnackOpen(true);
             } else {
                 setSnackSev('warning');
@@ -270,6 +277,19 @@ export default function SettingsPage() {
     const [discardOpen, setDiscardOpen] = React.useState(false);
 
     async function finishSignOut() {
+        // Remove this browser's push subscription (and its server row) while we
+        // still have a session. Best effort: never block sign-out on it.
+        try {
+            if (pushSupported()) {
+                await Promise.race([
+                    unsubscribeFromPush(),
+                    new Promise((resolve) => setTimeout(resolve, 5000)),
+                ]);
+                useNotificationStore.getState().setPushEnabled(false);
+            }
+        } catch (err) {
+            console.warn('[push] Failed to unsubscribe during sign-out:', err);
+        }
         const result = await clearLocalData();
         if (!result.cleared) {
             setSnackSev('warning');
