@@ -746,6 +746,37 @@ describe('completeTask failure handling and late completion', () => {
         expect(useTaskStore.getState().error).toContain('denied');
     });
 
+    it('retrying Complete after a failed parent write still spawns exactly one occurrence', async () => {
+        seedRecurring('retry-1', Date.now() + 1000);
+        const off = (tasks$ as any)['retry-1'].onChange(() => {
+            (syncState(tasks$ as any) as any).error.set(new Error('timeout'));
+        });
+        const first = await useTaskStore.getState().completeTask('retry-1');
+        off();
+        expect(first.success).toBe(false);
+        const retry = await useTaskStore.getState().completeTask('retry-1');
+        expect(retry.success).toBe(true);
+        expect(retry.spawnedTask).toBeDefined();
+        const children = Object.values((tasks$ as any).peek()).filter((t: any) => t.recordID === recurringChildRecordID('retry-1'));
+        expect(children).toHaveLength(1);
+    });
+
+    it('keeps copied subtasks in their original order', async () => {
+        seedRecurring('ord-1', Date.now() + 1000);
+        for (const t of ['a', 'b', 'c']) await useTaskStore.getState().addSubtask('ord-1', t);
+        const result = await useTaskStore.getState().completeTask('ord-1');
+        const copies = Object.values((subtasks$ as any).peek()).filter((s: any) => s.taskID === result.spawnedTask!.recordID) as any[];
+        expect(copies.sort((x, y) => x.createdAt - y.createdAt).map((s) => s.title)).toEqual(['a', 'b', 'c']);
+    });
+
+    it('reopening removes the next occurrence even if it was only opened (updatedAt bumped)', async () => {
+        seedRecurring('reo-1', Date.now() + 1000);
+        const result = await useTaskStore.getState().completeTask('reo-1');
+        (tasks$ as any)[result.spawnedTask!.recordID].assign({ updatedAt: Date.now() + 5000 });
+        await useTaskStore.getState().reopenTask('reo-1');
+        expect((tasks$ as any)[result.spawnedTask!.recordID].peek()).toBeUndefined();
+    });
+
     it('copies subtasks added in the same frame (not yet in the Zustand copy)', async () => {
         seedRecurring('sub-1', Date.now() + 1000);
         await useTaskStore.getState().addSubtask('sub-1', 'one');

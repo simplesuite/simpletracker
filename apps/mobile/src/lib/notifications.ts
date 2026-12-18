@@ -7,6 +7,7 @@ const SCHEDULED_KEY = 'simpletracker.notifications.scheduled';
 const KIND_PREFS_KEY = 'simpletracker.notifications.kinds';
 const TIME_KEY = 'simpletracker.notifications.time';
 const SOUND_KEY = 'simpletracker.notifications.sound';
+const SIGNATURE_KEY = 'simpletracker.notifications.signature';
 const CHANNEL_ID = 'task-reminders';
 const DEFAULT_REMINDER_HOUR = 9;
 const DEFAULT_REMINDER_MINUTE = 0;
@@ -302,14 +303,26 @@ async function cancelAllOsNotifications(api: LocalNotificationApi): Promise<void
     }
 }
 
-export async function cancelLocalTaskNotifications(): Promise<void> {
+async function cancelNow(): Promise<void> {
     const api = await getLocalNotificationApi();
     if (api) await cancelAllOsNotifications(api);
-    else {
-        // No API available: at least drop bookkeeping so a later reconcile
-        // starts from a clean slate.
-    }
+    // Without an API, at least drop bookkeeping so a later reconcile starts clean.
     await AsyncStorage.removeItem(SCHEDULED_KEY);
+    await AsyncStorage.removeItem(SIGNATURE_KEY);
+}
+
+// Everything that touches the OS schedule runs on one queue, so a cancel (for
+// example "notifications off") can never interleave with a reconcile that is
+// in the middle of scheduling.
+let operationQueue: Promise<unknown> = Promise.resolve();
+function enqueueOperation<T>(operation: () => Promise<T>): Promise<T> {
+    const result = operationQueue.then(operation, operation);
+    operationQueue = result.catch(() => undefined);
+    return result;
+}
+
+export function cancelLocalTaskNotifications(): Promise<void> {
+    return enqueueOperation(cancelNow);
 }
 
 export type ReminderSpec = {
@@ -340,8 +353,10 @@ export function countOverdueTasks(tasks: Task[], now: number): number {
     return count;
 }
 
-export function overdueSummaryBody(count: number): string {
-    return `You have ${count} overdue ${count === 1 ? 'task' : 'tasks'}`;
+// The summary repeats daily, so its text is fixed at scheduling time. A count
+// would go stale as tasks are completed or become overdue, so the text has none.
+export function overdueSummaryBody(): string {
+    return 'You have overdue tasks. Open the app to review them.';
 }
 
 // One daily summary instead of a repeating notification per overdue task.
@@ -369,7 +384,10 @@ export function reminderSpecs(task: Task, now: number, triggerTypes: LocalNotifi
     const dueDayReminder = localReminderTime(due, time);
     const specs: ReminderSpec[] = [];
 
-    if (prefs.day_of && dueDayReminder.getTime() > now) {
+    // A timed task whose due time is before the reminder time would be reminded
+    // after it is due; the 15 minute warning covers that case.
+    const dayOfAfterDue = !isDateOnlyDueDate(due) && dueDayReminder.getTime() > due.getTime();
+    if (prefs.day_of && dueDayReminder.getTime() > now && !dayOfAfterDue) {
         specs.push({
             kind: 'day_of',
             trigger: { type: triggerTypes.DATE, date: dueDayReminder },
@@ -418,34 +436,23 @@ async function hasNotificationPermission(api: LocalNotificationApi): Promise<boo
 }
 
 // Reconciles can be triggered from several places at once (the tasks-array
-// effect, the AppState "active" listener, the settings toggle). Each reconcile
-// cancels everything and reschedules, so overlapping runs could interleave and
-// leave the OS in an inconsistent state. Serialize them: while one is running,
-// coalesce callers onto a single trailing run using the latest task list.
-let reconcileInFlight: Promise<void> | null = null;
-let pendingTasks: Task[] | null = null;
+// effect, the AppState "active" listener, the settings toggle). They run on the
+// shared operation queue; callers that arrive while a run is still waiting its
+// turn share that run and it uses the newest task list.
+let queuedSync: { tasks: Task[]; promise: Promise<void> } | null = null;
 
 export function syncLocalTaskNotifications(tasks: Task[]): Promise<void> {
-    if (reconcileInFlight) {
-        // A reconcile is already running; remember the newest task list and let
-        // the in-flight run schedule a single trailing pass with it.
-        pendingTasks = tasks;
-        return reconcileInFlight;
+    if (queuedSync) {
+        queuedSync.tasks = tasks;
+        return queuedSync.promise;
     }
-
-    const drain = async (initial: Task[]): Promise<void> => {
-        let current: Task[] | null = initial;
-        while (current) {
-            pendingTasks = null;
-            await runSyncLocalTaskNotifications(current);
-            current = pendingTasks;
-        }
-    };
-
-    reconcileInFlight = drain(tasks).finally(() => {
-        reconcileInFlight = null;
+    const entry: { tasks: Task[]; promise: Promise<void> } = { tasks, promise: Promise.resolve() };
+    entry.promise = enqueueOperation(async () => {
+        queuedSync = null;
+        await runSyncLocalTaskNotifications(entry.tasks);
     });
-    return reconcileInFlight;
+    queuedSync = entry;
+    return entry.promise;
 }
 
 async function runSyncLocalTaskNotifications(tasks: Task[]): Promise<void> {
@@ -460,15 +467,13 @@ async function runSyncLocalTaskNotifications(tasks: Task[]): Promise<void> {
     if (!enabled || !(await hasNotificationPermission(api))) {
         await cancelAllOsNotifications(api);
         await AsyncStorage.removeItem(SCHEDULED_KEY);
+        await AsyncStorage.removeItem(SIGNATURE_KEY);
         return;
     }
 
     try {
         const channelConfigured = await ensureAndroidNotificationChannel(api);
         const prefs = await getReminderPreferences();
-        // Clear everything (including orphans) before rescheduling, so completed
-        // and deleted tasks cannot leave a reminder behind.
-        await cancelAllOsNotifications(api);
         const now = Date.now();
         const soundEnabled = await getReminderSoundEnabled();
         const time = await getReminderTime();
@@ -492,6 +497,30 @@ async function runSyncLocalTaskNotifications(tasks: Task[]): Promise<void> {
             toSchedule = kept;
         }
 
+        // Unchanged plan: leave the OS schedule alone (no cancel + reschedule on
+        // every task write). Only when the OS still holds the expected number of
+        // notifications; otherwise it lost some (reboot, cleared) and we rebuild.
+        const signature = JSON.stringify({
+            sound: soundEnabled,
+            channel: channelConfigured,
+            time,
+            summary: summary ? summary.trigger : null,
+            reminders: toSchedule
+                .map(({ task, spec }) => [task.recordID, task.title, spec.kind, spec.at])
+                .sort((x, y) => (x[3] as number) - (y[3] as number) || String(x[0]).localeCompare(String(y[0])) || String(x[2]).localeCompare(String(y[2]))),
+        });
+        const expectedCount = toSchedule.length + (summary ? 1 : 0);
+        if ((await AsyncStorage.getItem(SIGNATURE_KEY)) === signature) {
+            try {
+                if ((await api.getAllScheduledNotificationsAsync()).length === expectedCount) return;
+            } catch { /* cannot verify: rebuild */ }
+        }
+
+        // Clear everything (including orphans) before rescheduling, so completed
+        // and deleted tasks cannot leave a reminder behind.
+        await AsyncStorage.removeItem(SIGNATURE_KEY);
+        await cancelAllOsNotifications(api);
+
         const withChannel = (trigger: Record<string, unknown>) => ({
             ...trigger,
             ...(channelConfigured ? { channelId: CHANNEL_ID } : {}),
@@ -502,7 +531,7 @@ async function runSyncLocalTaskNotifications(tasks: Task[]): Promise<void> {
                 const id = await api.scheduleNotificationAsync({
                     content: {
                         title: 'Tasks overdue',
-                        body: overdueSummaryBody(summary.count),
+                        body: overdueSummaryBody(),
                         data: { reminderKind: 'overdue_daily' },
                         ...(soundEnabled ? { sound: true } : {}),
                     },
@@ -515,6 +544,12 @@ async function runSyncLocalTaskNotifications(tasks: Task[]): Promise<void> {
         }
 
         for (const { task, spec } of toSchedule) {
+            // Turned off while we were scheduling: stop and clear what we added.
+            if (!(await getNotificationsEnabled())) {
+                await cancelAllOsNotifications(api);
+                await AsyncStorage.removeItem(SCHEDULED_KEY);
+                return;
+            }
             try {
                 const id = await api.scheduleNotificationAsync({
                     content: notificationContent(task, spec.kind as Exclude<ReminderKind, 'overdue_daily'>, soundEnabled),
@@ -526,6 +561,7 @@ async function runSyncLocalTaskNotifications(tasks: Task[]): Promise<void> {
             }
         }
         await AsyncStorage.setItem(SCHEDULED_KEY, JSON.stringify(scheduledIDs));
+        if (scheduledIDs.length === expectedCount) await AsyncStorage.setItem(SIGNATURE_KEY, signature);
     } catch (error) {
         console.warn('Unable to synchronize local task reminders.', error);
     }

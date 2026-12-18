@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { Pressable, Platform, ScrollView, View } from 'react-native';
+import { Alert, Pressable, Platform, ScrollView, View } from 'react-native';
 import DateTimePicker from '@expo/ui/community/datetime-picker';
 import type { RouteProp } from '@react-navigation/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -11,6 +11,8 @@ import type { RootStackParamList } from '../navigation/types';
 import dayjs from 'dayjs';
 import customParseFormat from 'dayjs/plugin/customParseFormat';
 import { useThemeStore } from '../store/themeStore';
+import { useAuthStore } from '../store/authStore';
+import { deriveTitleFromBody, stepDueDateTime } from '../lib/taskForm';
 
 // Required for dayjs to honor the explicit 'YYYY-MM-DD HH:mm' parse format below.
 // Without it, dayjs ignores the format string and falls back to the native Date
@@ -19,6 +21,27 @@ import { useThemeStore } from '../store/themeStore';
 dayjs.extend(customParseFormat);
 
 type RecurrenceUnit = 'minutes' | 'hours' | 'days' | 'weeks' | 'months';
+
+// The task fields this screen edits and writes.
+type TaskFields = {
+    title: string;
+    body: string;
+    dueDate: number | null;
+    projectID: string | null;
+    isRecurring: boolean;
+    recurrenceInterval: number | null;
+    recurrenceUnit: RecurrenceUnit | null;
+    recurrenceAnchor: 'due_date' | 'completed_date';
+};
+
+function fieldsOf(t: { title: string; body: string; dueDate: number | null; projectID: string | null; isRecurring: boolean; recurrenceInterval: number | null; recurrenceUnit: RecurrenceUnit | null; recurrenceAnchor: 'due_date' | 'completed_date' }): TaskFields {
+    return {
+        title: t.title, body: t.body, dueDate: t.dueDate, projectID: t.projectID ?? null, isRecurring: t.isRecurring,
+        recurrenceInterval: t.isRecurring ? t.recurrenceInterval : null,
+        recurrenceUnit: t.isRecurring ? t.recurrenceUnit : null,
+        recurrenceAnchor: t.isRecurring ? t.recurrenceAnchor : 'due_date',
+    };
+}
 
 export function TaskDetailScreen() {
     // Detail screens sit above the tab bar, so only the device inset is needed.
@@ -86,38 +109,125 @@ export function TaskDetailScreen() {
     recurrenceUnitRef.current = recurrenceUnit;
     recurrenceAnchorRef.current = recurrenceAnchor;
 
-    const saveTask = useCallback(async (): Promise<boolean> => {
-        if (!id) return false;
-        let dueDateValue: number | null = null;
+    const currentDueDate = (): number | null => {
         if (dueDateRef.current && dueTimeRef.current) {
-            dueDateValue = dayjs(`${dueDateRef.current} ${dueTimeRef.current}`, 'YYYY-MM-DD HH:mm').valueOf();
-        } else if (dueDateRef.current) {
-            dueDateValue = dayjs(dueDateRef.current).startOf('day').valueOf();
+            return dayjs(`${dueDateRef.current} ${dueTimeRef.current}`, 'YYYY-MM-DD HH:mm').valueOf();
         }
-        return updateTask(id, {
-            title: titleRef.current,
-            body: bodyRef.current,
-            dueDate: dueDateValue,
-            projectID: projectIDRef.current || null,
-            isRecurring: isRecurringRef.current,
-            recurrenceInterval: isRecurringRef.current ? recurrenceIntervalRef.current : null,
-            recurrenceUnit: isRecurringRef.current ? recurrenceUnitRef.current : null,
-            recurrenceAnchor: isRecurringRef.current ? recurrenceAnchorRef.current : 'due_date',
-        });
+        if (dueDateRef.current) return dayjs(dueDateRef.current).startOf('day').valueOf();
+        return null;
+    };
+    const currentFields = (): TaskFields => ({
+        title: titleRef.current.trim(),
+        body: bodyRef.current,
+        dueDate: currentDueDate(),
+        projectID: projectIDRef.current || null,
+        isRecurring: isRecurringRef.current,
+        recurrenceInterval: isRecurringRef.current ? recurrenceIntervalRef.current : null,
+        recurrenceUnit: isRecurringRef.current ? recurrenceUnitRef.current : null,
+        recurrenceAnchor: isRecurringRef.current ? recurrenceAnchorRef.current : 'due_date',
+    });
+
+    // Snapshot of the task as loaded / last saved. Only fields that differ from it
+    // are written, so edits made on other devices to other fields survive.
+    const baselineRef = useRef<TaskFields | null>(task ? fieldsOf(task) : null);
+    const saveQueueRef = useRef<Promise<unknown>>(Promise.resolve());
+
+    const saveTask = useCallback((options?: { deriveTitle?: boolean }): Promise<boolean> => {
+        const run = async (): Promise<boolean> => {
+            const baseline = baselineRef.current;
+            if (!id || !baseline) return false;
+            const current = currentFields();
+            const changed: Partial<TaskFields> = {};
+            for (const key of Object.keys(current) as (keyof TaskFields)[]) {
+                if (current[key] !== baseline[key]) (changed as Record<string, unknown>)[key] = current[key];
+            }
+            // A cleared title is not written (the store rejects it) unless the
+            // body can supply one; the explicit save paths (Back, Complete) derive it.
+            if (changed.title !== undefined || (options?.deriveTitle && !current.title.trim() && current.body.trim())) {
+                const effective = current.title.trim() ? current.title : options?.deriveTitle ? deriveTitleFromBody(current.body) : '';
+                if (effective.trim() && effective !== baseline.title) changed.title = effective;
+                else delete changed.title;
+            }
+            if (Object.keys(changed).length === 0) return true;
+            const ok = await updateTask(id, changed);
+            if (ok) baselineRef.current = { ...(baselineRef.current ?? baseline), ...changed } as TaskFields;
+            return ok;
+        };
+        const result = saveQueueRef.current.then(run, run);
+        saveQueueRef.current = result.catch(() => undefined);
+        return result;
+        // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [id, updateTask]);
 
+    // Pull remote edits into fields the user has not touched.
+    useEffect(() => {
+        if (!task) return;
+        if (!baselineRef.current) {
+            // The task arrived after first render (e.g. just created): load it now.
+            const loaded = fieldsOf(task);
+            baselineRef.current = loaded;
+            setTitle(loaded.title);
+            setBody(loaded.body);
+            setDueDate(loaded.dueDate ? dayjs(loaded.dueDate).format('YYYY-MM-DD') : undefined);
+            setDueTime(deriveDueTime(loaded.dueDate));
+            setProjectID(loaded.projectID ?? '');
+            setIsRecurring(loaded.isRecurring);
+            setRecurrenceInterval(loaded.recurrenceInterval ?? 1);
+            setRecurrenceUnit(loaded.recurrenceUnit ?? 'days');
+            setRecurrenceAnchor(loaded.recurrenceAnchor);
+            return;
+        }
+        const baseline = baselineRef.current;
+        const remote = fieldsOf(task);
+        const current = currentFields();
+        const keys = Object.keys(remote) as (keyof TaskFields)[];
+        if (!keys.some((k) => remote[k] !== baseline[k])) return;
+        const untouched = (...ks: (keyof TaskFields)[]) => ks.every((k) => current[k] === baseline[k]);
+        const changedRemote = (...ks: (keyof TaskFields)[]) => ks.some((k) => remote[k] !== baseline[k]);
+        const next = { ...baseline };
+        if (changedRemote('title') && untouched('title')) { setTitle(remote.title); next.title = remote.title; }
+        if (changedRemote('body') && untouched('body')) { setBody(remote.body); next.body = remote.body; }
+        if (changedRemote('dueDate') && untouched('dueDate')) {
+            setDueDate(remote.dueDate ? dayjs(remote.dueDate).format('YYYY-MM-DD') : undefined);
+            setDueTime(deriveDueTime(remote.dueDate));
+            next.dueDate = remote.dueDate;
+        }
+        if (changedRemote('projectID') && untouched('projectID')) { setProjectID(remote.projectID ?? ''); next.projectID = remote.projectID; }
+        const rk = ['isRecurring', 'recurrenceInterval', 'recurrenceUnit', 'recurrenceAnchor'] as const;
+        if (changedRemote(...rk) && untouched(...rk)) {
+            setIsRecurring(remote.isRecurring);
+            setRecurrenceInterval(remote.recurrenceInterval ?? 1);
+            setRecurrenceUnit(remote.recurrenceUnit ?? 'days');
+            setRecurrenceAnchor(remote.recurrenceAnchor);
+            Object.assign(next, Object.fromEntries(rk.map((k) => [k, remote[k]])));
+        }
+        baselineRef.current = next;
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [task]);
+
+    // Autosave only after an edit: saveTask writes nothing when no field differs
+    // from the baseline, so mounting or a store update never writes.
     useEffect(() => {
         const timer = setTimeout(() => {
             if (task) void saveTask();
         }, 1000);
         return () => clearTimeout(timer);
-    }, [title, body, dueDate, dueTime, projectID, isRecurring, recurrenceInterval, recurrenceUnit, recurrenceAnchor, task, saveTask]);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [title, body, dueDate, dueTime, projectID, isRecurring, recurrenceInterval, recurrenceUnit, recurrenceAnchor, saveTask]);
 
     useEffect(() => {
         if (id) fetchSubtasks(id);
     }, [id, fetchSubtasks]);
 
+    const userId = useAuthStore((state) => state.userId);
+    // The server only lets the creator delete a task.
+    const canDelete = !!task && task.creatorID === userId;
+
     useLayoutEffect(() => {
+        if (!canDelete) {
+            navigation.setOptions({ headerRight: undefined });
+            return;
+        }
         navigation.setOptions({
             headerRight: () => (
                 <Pressable
@@ -132,7 +242,7 @@ export function TaskDetailScreen() {
             ),
         });
         return () => navigation.setOptions({ headerRight: undefined });
-    }, [navigation, theme.onSurface]);
+    }, [navigation, theme.onSurface, canDelete]);
 
     const handleAddSubtask = async () => {
         if (!subtaskInput.trim() || !id) return;
@@ -151,39 +261,64 @@ export function TaskDetailScreen() {
         }
     };
 
+    // True only when the task is empty in every respect, re-read from the store now.
+    const isTaskBlank = () => {
+        const stored = useTaskStore.getState().getTaskById(id);
+        if (!stored) return false;
+        const f = currentFields();
+        const hasSubtasks = (useTaskStore.getState().subtasks[id] ?? []).length > 0;
+        const empty = (t: { title: string; body: string; dueDate: number | null; projectID: string | null; isRecurring: boolean }) =>
+            !t.title.trim() && !t.body.trim() && t.dueDate == null && !t.projectID && !t.isRecurring;
+        return empty(f) && empty(stored) && !hasSubtasks && stored.status === 'open' && stored.creatorID === useAuthStore.getState().userId;
+    };
+
+    const isDirty = () => {
+        const baseline = baselineRef.current;
+        if (!baseline) return false;
+        const current = currentFields();
+        return (Object.keys(current) as (keyof TaskFields)[]).some((k) => current[k] !== baseline[k]);
+    };
+
     useEffect(() => {
         const unsubscribe = navigation.addListener('beforeRemove', (event) => {
             if (!task || handlingBackRef.current) return;
+            const blank = isTaskBlank();
+            if (!blank && !isDirty()) return;
 
             event.preventDefault();
             handlingBackRef.current = true;
-            void (async () => {
-                const success = isTaskBlank()
-                    ? await deleteTask(id)
-                    : await saveTask();
-                if (success) navigation.dispatch(event.data.action);
-                else {
-                    handlingBackRef.current = false;
-                    setActionError(useTaskStore.getState().error ?? 'Unable to save task.');
+            const leave = () => { handlingBackRef.current = true; navigation.dispatch(event.data.action); };
+            const attempt = async (): Promise<void> => {
+                if (blank) {
+                    await deleteTask(id);
+                    leave();
+                    return;
                 }
-            })();
+                if (await saveTask({ deriveTitle: true })) {
+                    leave();
+                    return;
+                }
+                const message = useTaskStore.getState().error ?? 'Unable to save task.';
+                Alert.alert('Could not save task', `${message} Shared tasks cannot be saved while offline.`, [
+                    { text: 'Keep editing', style: 'cancel', onPress: () => { handlingBackRef.current = false; } },
+                    { text: 'Discard changes', style: 'destructive', onPress: leave },
+                    { text: 'Retry', onPress: () => { void attempt(); } },
+                ], { cancelable: false });
+            };
+            void attempt();
         });
         return unsubscribe;
-    }, [navigation, task, id, title, body, deleteTask, saveTask]);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [navigation, task, id, deleteTask, saveTask]);
     const adjustDueDate = (days: number) => {
         const parsedDate = dueDate ? dayjs(dueDate) : dayjs();
         const baseDate = parsedDate.isValid() ? parsedDate : dayjs();
         setDueDate(baseDate.add(days, 'day').format('YYYY-MM-DD'));
     };
     const adjustDueTime = (hours: number) => {
-        let baseTime = dayjs().startOf('hour');
-        if (dueTime) {
-            const [currentHours, currentMinutes] = dueTime.split(':').map(Number);
-            if (Number.isInteger(currentHours) && Number.isInteger(currentMinutes) && currentHours >= 0 && currentHours <= 23 && currentMinutes >= 0 && currentMinutes <= 59) {
-                baseTime = baseTime.hour(currentHours).minute(currentMinutes);
-            }
-        }
-        setDueTime(baseTime.add(hours, 'hour').format('HH:mm'));
+        const next = stepDueDateTime(dueDate, dueTime, hours);
+        setDueDate(next.date);
+        setDueTime(next.time);
     };
     const getPickerDate = () => {
         const parsedDate = dueDate ? dayjs(dueDate) : dayjs();
@@ -214,16 +349,27 @@ export function TaskDetailScreen() {
             return;
         }
         if (mode === 'date') setDueDate(dayjs(value).format('YYYY-MM-DD'));
-        else setDueTime(dayjs(value).format('HH:mm'));
+        else applyDueTime(dayjs(value).format('HH:mm'));
         setNativePickerMode(null);
     };
+    // Midnight is stored as "no time", so an explicit 00:00 is shown as no time
+    // too, keeping the field and the saved value consistent.
+    const applyDueTime = (time: string) => {
+        if (time === '00:00') {
+            setActionNotice('Midnight is saved as no specific time.');
+            clearDueTime();
+            return;
+        }
+        setDueTime(time);
+    };
+
     const handleDateSave = () => {
         setDueDate(dayjs(datePickerValue).format('YYYY-MM-DD'));
         setDateDialogOpen(false);
     };
 
     const handleTimeSave = () => {
-        setDueTime(dayjs(timePickerValue).format('HH:mm'));
+        applyDueTime(dayjs(timePickerValue).format('HH:mm'));
         setTimeDialogOpen(false);
     };
 
@@ -238,7 +384,12 @@ export function TaskDetailScreen() {
 
     const clearDueTime = () => {
         setDueTime(undefined);
-        if (recurrenceUnit === 'minutes' || recurrenceUnit === 'hours') setRecurrenceUnit('days');
+        if (recurrenceUnit === 'minutes' || recurrenceUnit === 'hours') {
+            // Hourly repeats need a time: fall back to a daily repeat, say so.
+            setRecurrenceUnit('days');
+            setRecurrenceInterval(1);
+            if (isRecurring) setActionNotice('Repeat changed to every day because the time was cleared.');
+        }
         setTimeDialogOpen(false);
         setNativePickerMode(null);
     };
@@ -248,38 +399,56 @@ export function TaskDetailScreen() {
         setProjectDialogOpen(false);
     };
 
-    const handleTaskCompletion = async () => {
-        if (isCompleted) {
-            const reopened = await reopenTask(id);
-            if (reopened) {
-                handlingBackRef.current = true;
-                navigation.goBack();
-            } else {
-                setActionError(useTaskStore.getState().error ?? 'Unable to update task.');
-            }
-            return;
-        }
+    const completingRef = useRef(false);
+    const navTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    useEffect(() => () => { if (navTimerRef.current) clearTimeout(navTimerRef.current); }, []);
 
-        const { success, spawnedTask } = await completeTask(id);
-        if (!success) {
-            setActionError(useTaskStore.getState().error ?? 'Unable to update task.');
-            return;
-        }
-        handlingBackRef.current = true;
-        if (spawnedTask) {
-            // Confirm the newly created occurrence before leaving the screen.
-            // The list we return to does not re-run completion, so showing it
-            // here (then navigating back shortly after) is the reliable surface.
-            setActionNotice(recurringSpawnConfirmation(spawnedTask.dueDate));
-            // Only leave if this screen is still showing, so a manual Back during
-            // the delay doesn't also pop the screen underneath.
-            setTimeout(() => { if (navigation.isFocused()) navigation.goBack(); }, 1400);
-        } else {
-            navigation.goBack();
+    const handleTaskCompletion = async () => {
+        if (completingRef.current) return;
+        completingRef.current = true;
+        try {
+            if (isCompleted) {
+                const reopened = await reopenTask(id);
+                if (reopened) {
+                    handlingBackRef.current = true;
+                    navigation.goBack();
+                } else {
+                    setActionError(useTaskStore.getState().error ?? 'Unable to update task.');
+                }
+                return;
+            }
+
+            // Save pending edits first: the next occurrence is computed from the
+            // stored due date and recurrence settings.
+            if (!(await saveTask({ deriveTitle: true }))) {
+                setActionError(useTaskStore.getState().error ?? 'Unable to save task.');
+                return;
+            }
+            const { success, spawnedTask, spawnError } = await completeTask(id);
+            if (!success) {
+                setActionError(useTaskStore.getState().error ?? 'Unable to update task.');
+                return;
+            }
+            if (spawnError) {
+                // The task is completed but the next occurrence may not be saved: say so, stay.
+                setActionError(spawnError);
+                return;
+            }
+            handlingBackRef.current = true;
+            if (spawnedTask) {
+                // Confirm the newly created occurrence before leaving the screen.
+                setActionNotice(recurringSpawnConfirmation(spawnedTask.dueDate));
+                // Only leave if this screen is still showing, so a manual Back during
+                // the delay doesn't also pop the screen underneath.
+                navTimerRef.current = setTimeout(() => { if (navigation.isFocused()) navigation.goBack(); }, 1400);
+            } else {
+                navigation.goBack();
+            }
+        } finally {
+            completingRef.current = false;
         }
     };
 
-    const isTaskBlank = () => title.trim().length === 0 && body.trim().length === 0;
     const isCompleted = task?.status === 'completed';
     const iconColor = theme.secondary;
 
@@ -308,9 +477,9 @@ export function TaskDetailScreen() {
 
     return (
         <View className="flex-1" style={{ backgroundColor: theme.background }}>
-            <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: tabBarHeight + 24, gap: 16 }} keyboardShouldPersistTaps="handled">
+            <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: tabBarHeight + 24, gap: 16 }} keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets>
                 {/* Project assignment — top row, mirroring web header */}
-                <Pressable onPress={() => setProjectDialogOpen(true)}>
+                <Pressable accessibilityRole="button" accessibilityLabel={`Project: ${projects.find((p) => p.recordID === projectID)?.name ?? 'none'}`} onPress={() => setProjectDialogOpen(true)}>
                     <TextField
                         placeholder="Project"
                         value={projects.find((p) => p.recordID === projectID)?.name ?? ''}
@@ -340,7 +509,7 @@ export function TaskDetailScreen() {
                 <View className="gap-2">
                     <View className="flex-row items-center gap-1">
                         <StepButton direction="down" color={theme.onSurfaceVariant} accessibilityLabel="Decrease due date by one day" onPress={() => adjustDueDate(-1)} />
-                        <Pressable onPress={openDatePicker} className="min-w-0 flex-1">
+                        <Pressable accessibilityRole="button" accessibilityLabel={`Due date: ${dueDate ?? 'none'}`} onPress={openDatePicker} className="min-w-0 flex-1">
                             <TextField
                                 placeholder="No due date"
                                 value={dueDate ?? ''}
@@ -356,7 +525,7 @@ export function TaskDetailScreen() {
                     {dueDate ? (
                         <View className="flex-row items-center gap-1">
                             <StepButton direction="down" color={theme.onSurfaceVariant} accessibilityLabel="Decrease due time by one hour" onPress={() => adjustDueTime(-1)} />
-                            <Pressable onPress={openTimePicker} className="min-w-0 flex-1">
+                            <Pressable accessibilityRole="button" accessibilityLabel={`Due time: ${dueTime ?? 'any time'}`} onPress={openTimePicker} className="min-w-0 flex-1">
                                 <TextField
                                     placeholder="Any time"
                                     value={dueTime ?? ''}
@@ -435,12 +604,12 @@ export function TaskDetailScreen() {
                         <View key={subtask.recordID} className="flex-row items-center">
                             <Checkbox status={subtask.isCompleted ? 'checked' : 'unchecked'} onPress={() => toggleSubtask(subtask.recordID)} accessibilityLabel={`Toggle ${subtask.title}`} />
                             <Text className={`min-w-0 flex-1 ${subtask.isCompleted ? 'text-on-surface-variant line-through dark:text-on-surface-variant-dark' : ''}`}>{subtask.title}</Text>
-                            <Button variant="text" compact icon={<MaterialCommunityIcons name="delete-outline" size={19} color={theme.onSurfaceVariant} />} accessibilityLabel="Delete subtask" onPress={() => deleteSubtask(subtask.recordID)} />
+                            <Button variant="text" compact icon={<MaterialCommunityIcons name="delete-outline" size={19} color={theme.onSurfaceVariant} />} accessibilityLabel={`Delete subtask ${subtask.title}`} onPress={() => deleteSubtask(subtask.recordID)} />
                         </View>
                     ))}
                     <View className="mt-3 flex-row items-center gap-2">
                         <TextField placeholder="Add a subtask" value={subtaskInput} onChangeText={setSubtaskInput} className="min-w-0 flex-1" />
-                        <Button compact onPress={handleAddSubtask} disabled={!subtaskInput.trim()}>Add</Button>
+                        <Button compact accessibilityLabel="Add subtask" onPress={handleAddSubtask} disabled={!subtaskInput.trim()}>Add</Button>
                     </View>
                 </View>
 

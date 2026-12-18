@@ -11,7 +11,7 @@ import {
     type WriteResult,
 } from '../legend/syncWrites';
 import { validateTaskTitle, validateSubtaskTitle, validateRecurrence } from '../lib/validation';
-import { spawnRecurringTask, recurringChildRecordID } from '../lib/recurrence';
+import { spawnRecurringTask, recurringChildRecordID, monthlyAnchorDay } from '../lib/recurrence';
 import { isTaskSharedLocally } from '../lib/sharing';
 import { useOfflineStore } from './offlineStore';
 import { useProjectStore } from './projectStore';
@@ -118,6 +118,21 @@ function liveSubtasksOf(taskID: string): Subtask[] {
     return (Object.values(all).filter((st) => st && st.taskID === taskID) as Subtask[]).sort(
         (a, b) => a.createdAt - b.createdAt
     );
+}
+
+/** Original day-of-month of a monthly series, from the chain of earlier occurrences. */
+function monthlyAnchorFor(task: Task): number | undefined {
+    if (task.recurrenceUnit !== 'months') return undefined;
+    const all = (tasks$.peek() || {}) as Record<string, Task | undefined>;
+    const parentOf = new Map<string, Task>();
+    for (const t of Object.values(all)) if (t?.isRecurring) parentOf.set(recurringChildRecordID(t.recordID), t);
+    const ancestors: (number | null)[] = [];
+    let cur: Task | undefined = parentOf.get(task.recordID);
+    while (cur && ancestors.length < 36) {
+        ancestors.push(cur.dueDate);
+        cur = parentOf.get(cur.recordID);
+    }
+    return monthlyAnchorDay(task.dueDate, ancestors);
 }
 
 function setTaskWriteError(set: (state: { error: string }) => void, action: string, result: TaskWriteResult): void {
@@ -298,12 +313,8 @@ export const useTaskStore = create<TaskStore>((set, get) => ({
         // Clear a leftover error first. The wait below reports any sync error, so
         // an old failed read would otherwise make every later save look failed.
         clearTaskSyncError();
-        const pending = await waitForTaskWritesToSettle();
-        if (!pending.saved) {
-            setTaskWriteError(set, 'save task', pending);
-            return false;
-        }
-
+        // Apply first: the edit is stored locally even when the upload is slow.
+        // (Waiting for earlier pending writes first could drop the edit entirely.)
         tasks$[id].assign({ ...fields, updatedAt: Date.now() } as any);
         const saved = await waitForTaskWritesToSettle();
         if (!saved.saved) {
@@ -321,11 +332,12 @@ export const useTaskStore = create<TaskStore>((set, get) => ({
             return { success: false };
         }
 
-        // Idempotency guard: only an OPEN task can be completed. Prevents a
-        // double-tap / double-invoke on THIS client from spawning duplicate
-        // recurring children. Cross-device duplicates are handled separately by
-        // the deterministic child recordID below (see spawnRecurringTask).
-        if (task.status !== 'open') {
+        // Idempotency guard: only an OPEN task is completed. A recurring task
+        // that is already completed falls through to the spawn step, so a retry
+        // after a slow or failed write still creates the next occurrence. The
+        // deterministic child id makes that safe: an existing child is reused.
+        const retry = task.status === 'completed' && !!task.isRecurring;
+        if (task.status !== 'open' && !retry) {
             return { success: true };
         }
 
@@ -335,66 +347,55 @@ export const useTaskStore = create<TaskStore>((set, get) => ({
         }
 
         clearTaskSyncError();
-        const now = Date.now();
-        tasks$[id].assign({ status: 'completed', completedAt: now, updatedAt: now } as any);
+        const now = retry ? (task.completedAt ?? Date.now()) : Date.now();
+        const recurring = !!(task.isRecurring && task.recurrenceInterval && task.recurrenceUnit);
+        const completedTask: Task = { ...task, status: 'completed', completedAt: now };
+
+        // Writes the next occurrence locally (no waiting) under its deterministic
+        // id, and returns it. An existing row (other device, earlier attempt) is
+        // reused, never overwritten.
+        const spawnNext = (): { task: Task; created: boolean } => {
+            // Live observable, not get().subtasks: that copy lags a frame and would
+            // drop subtasks added just before completing.
+            const spawned = spawnRecurringTask(completedTask, liveSubtasksOf(id), monthlyAnchorFor(completedTask));
+            const existing = tasks$[spawned.task.recordID]?.peek?.() as Task | undefined;
+            if (existing) return { task: existing, created: false };
+            const spawnedNow = Date.now();
+            const newTask: Task = { ...spawned.task, createdAt: spawnedNow, updatedAt: spawnedNow };
+            clearSubtaskSyncError();
+            tasks$[newTask.recordID].set(newTask as any);
+            spawned.subtasks.forEach((st, index) => {
+                // + index keeps the copied checklist in order (sorted by createdAt).
+                subtasks$[st.recordID].set({ ...st, createdAt: spawnedNow + index, updatedAt: spawnedNow + index } as any);
+            });
+            return { task: newTask, created: true };
+        };
+
+        if (!retry) tasks$[id].assign({ status: 'completed', completedAt: now, updatedAt: now } as any);
         const parentSaved = await waitForTaskWritesToSettle();
         if (!parentSaved.saved) {
+            // The series must not end because this write was slow or failed: queue
+            // the next occurrence anyway. Retrying Complete reuses it.
+            if (recurring && !retry) spawnNext();
             setTaskWriteError(set, 'complete task', parentSaved);
             return { success: false };
         }
         set({ error: null });
+        if (!recurring) return { success: true };
 
-        // Spawn the next occurrence for a recurring task.
-        if (task.isRecurring && task.recurrenceInterval && task.recurrenceUnit) {
-            const completedTask: Task = { ...task, status: 'completed', completedAt: now, updatedAt: now };
-            // Live observable, not get().subtasks: that copy lags a frame and would
-            // drop subtasks added just before completing.
-            const subtasks = liveSubtasksOf(id);
-            const spawned = spawnRecurringTask(completedTask, subtasks);
+        clearTaskSyncError();
+        const { task: child, created } = spawnNext();
+        if (!created) return { success: true, spawnedTask: child };
 
-            const spawnedNow = Date.now();
-            const newRecordID = spawned.task.recordID;
-
-            // If an occurrence with this deterministic id already exists (the
-            // other device completed the same parent and synced first), do NOT
-            // overwrite it — that would clobber edits or reset its timestamps.
-            // The row already represents this occurrence, so just report it.
-            const existing = tasks$[newRecordID]?.peek?.() as Task | undefined;
-            if (existing) {
-                return { success: true, spawnedTask: existing };
-            }
-
-            const newTask: Task = {
-                ...spawned.task,
-                createdAt: spawnedNow,
-                updatedAt: spawnedNow,
-            };
-
-            clearTaskSyncError();
-            clearSubtaskSyncError();
-            tasks$[newRecordID].set(newTask as any);
-
-            for (const st of spawned.subtasks) {
-                subtasks$[st.recordID].set({
-                    ...st,
-                    createdAt: spawnedNow,
-                    updatedAt: spawnedNow,
-                } as any);
-            }
-
-            const childSaved = await waitForTaskWritesToSettle();
-            const subSaved = spawned.subtasks.length > 0 ? await waitForSubtaskWritesToSettle() : { saved: true, error: null };
-            const failed = !childSaved.saved ? childSaved : !subSaved.saved ? subSaved : null;
-            if (failed) {
-                const spawnError = writeErrorMessage('save the next occurrence', failed);
-                set({ error: spawnError });
-                return { success: true, spawnedTask: newTask, spawnError };
-            }
-
-            return { success: true, spawnedTask: newTask };
+        const childSaved = await waitForTaskWritesToSettle();
+        const subSaved = liveSubtasksOf(child.recordID).length > 0 ? await waitForSubtaskWritesToSettle() : { saved: true, error: null };
+        const failed = !childSaved.saved ? childSaved : !subSaved.saved ? subSaved : null;
+        if (failed) {
+            const spawnError = writeErrorMessage('save the next occurrence', failed);
+            set({ error: spawnError });
+            return { success: true, spawnedTask: child, spawnError };
         }
-
-        return { success: true };
+        return { success: true, spawnedTask: child };
     },
 
     reopenTask: async (id) => {
@@ -412,6 +413,8 @@ export const useTaskStore = create<TaskStore>((set, get) => ({
         // Read before writing: `task` may be the live record, which the write changes.
         const wasCompleted = task.status === 'completed';
         const wasRecurring = task.isRecurring;
+        const parentSnapshot: Task = { ...task };
+        const parentSubtasks = liveSubtasksOf(id);
         clearTaskSyncError();
         clearSubtaskSyncError();
         tasks$[id].assign({ status: 'open', completedAt: null, updatedAt: Date.now() } as any);
@@ -426,10 +429,19 @@ export const useTaskStore = create<TaskStore>((set, get) => ({
             const child = tasks$[childID]?.peek?.() as Task | undefined;
             if (child) {
                 const childSubtasks = liveSubtasksOf(childID);
+                // Compare only what the user can see, not updatedAt: opening the
+                // occurrence rewrites its timestamp without changing anything.
+                const expected = parentSnapshot.completedAt != null && parentSnapshot.recurrenceInterval && parentSnapshot.recurrenceUnit
+                    ? spawnRecurringTask(parentSnapshot, parentSubtasks, monthlyAnchorFor(parentSnapshot)).task.dueDate
+                    : undefined;
                 const untouched =
                     child.status === 'open' &&
-                    child.updatedAt === child.createdAt &&
-                    childSubtasks.every((st) => !st.isCompleted && st.updatedAt === st.createdAt);
+                    child.title === parentSnapshot.title &&
+                    child.body === parentSnapshot.body &&
+                    child.projectID === parentSnapshot.projectID &&
+                    child.dueDate === expected &&
+                    childSubtasks.length === parentSubtasks.length &&
+                    childSubtasks.every((st, i) => !st.isCompleted && st.title === parentSubtasks[i].title);
                 if (untouched) {
                     for (const st of childSubtasks) subtasks$[st.recordID].delete();
                     removedSubtasks = childSubtasks.length > 0;

@@ -42,7 +42,7 @@ vi.mock('expo-notifications/build/cancelAllScheduledNotificationsAsync', () => (
         expo.scheduled.length = 0;
     },
 }));
-vi.mock('expo-notifications/build/getAllScheduledNotificationsAsync', () => ({ getAllScheduledNotificationsAsync: async () => [] }));
+vi.mock('expo-notifications/build/getAllScheduledNotificationsAsync', () => ({ getAllScheduledNotificationsAsync: async () => expo.scheduled.map((_, i) => ({ identifier: `id-${i + 1}` })) }));
 vi.mock('expo-notifications/build/NotificationsEmitter', () => ({
     addNotificationResponseReceivedListener: () => ({ remove: () => undefined }),
     getLastNotificationResponse: () => null,
@@ -92,6 +92,11 @@ describe('reminderSpecs', () => {
         expect(specs.map((s) => s.kind)).toEqual(['day_of']);
         expect(specs[0].trigger).toEqual({ type: 'date', date: new Date(local(2026, 6, 10, 9)) });
         expect(specs[0].at).toBe(local(2026, 6, 10, 9));
+    });
+
+    it('skips the day-of reminder when it would fall after the due time', () => {
+        const specs = notifications.reminderSpecs(task(local(2026, 6, 20, 7, 0)), local(2026, 6, 10, 12), triggerTypes, ALL_ON, NINE_AM);
+        expect(specs.map((x) => x.kind)).toEqual(['before_due']);
     });
 
     it('adds a 15 minute warning for a task with a due time', () => {
@@ -199,6 +204,35 @@ describe('syncLocalTaskNotifications', () => {
         expect(expo.scheduled).toHaveLength(first);
     });
 
+    it('leaves the schedule alone when nothing changed', async () => {
+        storage.set('simpletracker.notifications.enabled', 'true');
+        const t = task(futureDue());
+        await notifications.syncLocalTaskNotifications([t]);
+        const cancels = expo.cancelAll;
+        const ids = expo.scheduled.length;
+        await notifications.syncLocalTaskNotifications([{ ...t, updatedAt: 5 } as Task]);
+        expect(expo.cancelAll).toBe(cancels);
+        expect(expo.scheduled).toHaveLength(ids);
+    });
+
+    it('reschedules when the title changes', async () => {
+        storage.set('simpletracker.notifications.enabled', 'true');
+        const t = task(futureDue());
+        await notifications.syncLocalTaskNotifications([t]);
+        const cancels = expo.cancelAll;
+        await notifications.syncLocalTaskNotifications([{ ...t, title: 'Other' }]);
+        expect(expo.cancelAll).toBe(cancels + 1);
+    });
+
+    it('does not leave reminders when switched off during a reconcile', async () => {
+        storage.set('simpletracker.notifications.enabled', 'true');
+        const tasks = Array.from({ length: 5 }, (_, i) => task(futureDue(), { recordID: `r${i}` }));
+        const running = notifications.syncLocalTaskNotifications(tasks);
+        const off = notifications.setTaskNotificationsEnabled(false, tasks);
+        await Promise.all([running, off]);
+        expect(expo.scheduled).toHaveLength(0);
+    });
+
     it('coalesces overlapping calls and ends with the newest task list', async () => {
         storage.set('simpletracker.notifications.enabled', 'true');
         const a = task(futureDue(), { recordID: 'a' });
@@ -211,8 +245,8 @@ describe('syncLocalTaskNotifications', () => {
         ]);
         const ids = new Set(expo.scheduled.map((s) => s.content.data.taskID));
         expect([...ids]).toEqual(['c']);
-        // First run plus one trailing run, not one run per call.
-        expect(expo.cancelAll).toBe(2);
+        // Calls waiting for their turn share one run, not one run per call.
+        expect(expo.cancelAll).toBe(1);
     });
 });
 
@@ -232,9 +266,8 @@ describe('overdue summary', () => {
         expect(notifications.countOverdueTasks(tasks, now)).toBe(2);
     });
 
-    it('uses singular and plural wording', () => {
-        expect(notifications.overdueSummaryBody(1)).toBe('You have 1 overdue task');
-        expect(notifications.overdueSummaryBody(20)).toBe('You have 20 overdue tasks');
+    it('uses wording without a count, which would go stale', () => {
+        expect(notifications.overdueSummaryBody()).not.toMatch(/\d/);
     });
 
     it('builds one daily trigger for many overdue tasks', () => {
@@ -256,7 +289,7 @@ describe('overdue summary', () => {
         const tasks = Array.from({ length: 20 }, (_, i) => task(Date.now() - (i + 2) * 24 * 60 * 60 * 1000, { recordID: `o${i}` }));
         await notifications.syncLocalTaskNotifications(tasks);
         expect(expo.scheduled).toHaveLength(1);
-        expect(expo.scheduled[0].content).toMatchObject({ title: 'Tasks overdue', body: 'You have 20 overdue tasks' });
+        expect(expo.scheduled[0].content).toMatchObject({ title: 'Tasks overdue', body: notifications.overdueSummaryBody() });
     });
 
     it('schedules no summary when the overdue preference is off', async () => {
