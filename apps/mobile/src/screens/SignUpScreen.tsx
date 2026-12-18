@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { KeyboardAvoidingView, Platform, ScrollView, View } from 'react-native';
 import { Button, Card, Text, TextField, getUiTheme } from '@simpletracker/ui';
 import { supabase } from '../lib/supabase';
+import { useAuthStore } from '../store/authStore';
 import { useThemeStore } from '../store/themeStore';
 
 export function SignUpScreen({ navigation }: { navigation: any }) {
@@ -14,6 +15,7 @@ export function SignUpScreen({ navigation }: { navigation: any }) {
     const [error, setError] = useState<string | null>(null);
     const [loading, setLoading] = useState(false);
     const [success, setSuccess] = useState(false);
+    const restartRequired = useAuthStore((s) => s.backendRestartRequired);
 
     const validateEmail = (value: string) => String(value).toLowerCase().match(/^[^\s@]+@[^\s@]+\.[^\s@]+$/);
     const validatePassword = (value: string) => value.length >= 8;
@@ -24,7 +26,8 @@ export function SignUpScreen({ navigation }: { navigation: any }) {
             setError('Please enter your full name');
             return;
         }
-        if (!validateEmail(email)) {
+        const address = email.trim();
+        if (!validateEmail(address)) {
             setError('Please enter a valid email address');
             return;
         }
@@ -40,7 +43,7 @@ export function SignUpScreen({ navigation }: { navigation: any }) {
         setLoading(true);
         try {
             const { error: signUpError } = await supabase.auth.signUp({
-                email,
+                email: address,
                 password,
                 options: { data: { full_name: fullName } },
             });
@@ -85,11 +88,12 @@ export function SignUpScreen({ navigation }: { navigation: any }) {
                         Set up your workspace in a few steps.
                     </Text>
                     {error ? <Text variant="bodySmall" className="mb-3" style={{ color: theme.error }}>{error}</Text> : null}
+                    {restartRequired ? <Text variant="bodySmall" className="mb-3" style={{ color: theme.primary }}>Backend changed. Close and reopen the app before signing in.</Text> : null}
                     <TextField label="Full name" value={fullName} onChangeText={setFullName} autoCapitalize="words" autoComplete="name" className="mb-3" />
-                    <TextField label="Email" value={email} onChangeText={setEmail} autoCapitalize="none" keyboardType="email-address" autoComplete="email" className="mb-3" />
+                    <TextField label="Email" value={email} onChangeText={setEmail} autoCapitalize="none" keyboardType="email-address" autoComplete="email" autoCorrect={false} className="mb-3" />
                     <TextField label="Password" value={password} onChangeText={setPassword} secureTextEntry autoComplete="password-new" className="mb-3" />
                     <TextField label="Confirm password" value={confirmPassword} onChangeText={setConfirmPassword} secureTextEntry autoComplete="password-new" className="mb-3" />
-                    <Button onPress={handleSignUp} loading={loading} disabled={loading} className="mt-1">Create account</Button>
+                    <Button onPress={handleSignUp} loading={loading} disabled={loading || restartRequired} className="mt-1">Create account</Button>
                     <Text variant="body" className="mt-3 text-center">
                         Already have an account?{' '}
                         <Text className="font-bold" style={{ color: theme.primary }} onPress={() => navigation.navigate('SignIn')}>Sign in</Text>

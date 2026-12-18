@@ -9,9 +9,10 @@ import * as Sharing from 'expo-sharing';
 import QRCode from 'react-native-qrcode-svg';
 import { Button, Card, Dialog, Divider, Pill, Radio, Snackbar, Text, TextField, getUiTheme } from '@simpletracker/ui';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
-import { clearLocalData, syncBeforeSignOut, toCsv, useNoteStore, useProjectStore, useTaskStore } from '@simpletracker/core';
-import type { Note, Project, Task } from '@simpletracker/core';
+import { syncBeforeSignOut, toCsv, useNoteStore, useProjectStore, useTaskStore } from '@simpletracker/core';
+import type { Note, NoteListItem, Project, Subtask, Task } from '@simpletracker/core';
 import { clearStoredSession, supabase } from '../lib/supabase';
+import { wipeUserData } from '../lib/wipeUserData';
 import { useAuthStore } from '../store/authStore';
 import { useThemeStore } from '../store/themeStore';
 import { useEntitlement, redirectToBillingPortal, redirectToCheckout } from '../lib/entitlement';
@@ -29,10 +30,14 @@ function iso(value: number | null | undefined): string {
     return value ? new Date(value).toISOString() : '';
 }
 
-function noteRows(notes: Note[], archivedNotes: Note[], projects: Project[]) {
+const checklistText = (items: Array<{ isCompleted: boolean; title: string }> | undefined) =>
+    (items ?? []).map((item) => `${item.isCompleted ? '[x]' : '[ ]'} ${item.title}`).join('\n');
+
+function noteRows(notes: Note[], archivedNotes: Note[], projects: Project[], listItems: Record<string, NoteListItem[]>) {
     return [...notes, ...archivedNotes].map((note) => ({
         title: note.title,
         body: note.body,
+        checklist: checklistText(listItems[note.recordID]),
         type: note.noteType,
         project: projects.find((project) => project.recordID === note.projectID)?.name || '',
         archived: note.archived ? 'Yes' : 'No',
@@ -42,10 +47,11 @@ function noteRows(notes: Note[], archivedNotes: Note[], projects: Project[]) {
     }));
 }
 
-function taskRows(tasks: Task[], projects: Project[]) {
+function taskRows(tasks: Task[], projects: Project[], subtasks: Record<string, Subtask[]>) {
     return tasks.map((task) => ({
         title: task.title,
         body: task.body,
+        subtasks: checklistText(subtasks[task.recordID]),
         status: task.status,
         project: projects.find((project) => project.recordID === task.projectID)?.name || '',
         dueDate: iso(task.dueDate),
@@ -75,8 +81,10 @@ export function SettingsScreen() {
     const notes = useNoteStore((state) => state.notes);
     const archivedNotes = useNoteStore((state) => state.archivedNotes);
     const tasks = useTaskStore((state) => state.tasks);
+    const listItems = useNoteStore((state) => state.listItems);
+    const subtasks = useTaskStore((state) => state.subtasks);
     const projects = useProjectStore((state) => state.projects);
-    const { entitlement, subscriptionState, loading: entitlementLoading, error: entitlementError, refresh: refreshEntitlement } = useEntitlement();
+    const { entitlement, subscriptionState, unknown: planUnknown, loading: entitlementLoading, error: entitlementError, refresh: refreshEntitlement } = useEntitlement();
     const [email, setEmail] = useState<string | null>(null);
     const [passwordDialogOpen, setPasswordDialogOpen] = useState(false);
     const [newPassword, setNewPassword] = useState('');
@@ -99,6 +107,9 @@ export function SettingsScreen() {
         supabase.auth.getSession().then(({ data: { session } }) => {
             if (mounted) setEmail(session?.user?.email ?? null);
         });
+        // Activate the checklist and subtask collections so CSV export includes them.
+        void useNoteStore.getState().fetchListItems('');
+        void useTaskStore.getState().fetchSubtasks('');
         getNotificationsEnabled().then((enabled) => {
             if (mounted) setNotificationsEnabled(enabled);
         });
@@ -133,7 +144,7 @@ export function SettingsScreen() {
     const [signingOut, setSigningOut] = useState(false);
 
     const finishSignOut = async () => {
-        const result = await clearLocalData();
+        const result = await wipeUserData();
         if (!result.cleared) setStatusMessage('Some data could not be cleared from this device.');
         // 'local' ends this device's session without needing the network.
         try { await supabase.auth.signOut({ scope: 'local' }); } catch { /* best effort */ }
@@ -243,11 +254,16 @@ export function SettingsScreen() {
 
     const handleReminderTimeChange = async (date: Date) => {
         const time: ReminderTime = { hour: date.getHours(), minute: date.getMinutes() };
+        const previousTime = reminderTime;
         setReminderTimeState(time);
         setSavingTime(true);
         try {
             const next = await setTaskReminderTime(time, tasks);
             setReminderTimeState(next);
+        } catch (error) {
+            console.warn('Unable to save reminder time.', error);
+            setReminderTimeState(previousTime);
+            setStatusMessage('Could not save the reminder time. Please try again.');
         } finally {
             setSavingTime(false);
         }
@@ -266,16 +282,16 @@ export function SettingsScreen() {
     }, [reminderTime]);
 
     const exportData = async (kind: CsvKind) => {
-        if (subscriptionState === 'free' || entitlementLoading) {
-            setStatusMessage('CSV export is a Pro feature.');
+        if (planUnknown || subscriptionState === 'free' || entitlementLoading) {
+            setStatusMessage(planUnknown ? 'Your plan could not be checked. Connect and try again.' : 'CSV export is a Pro feature.');
             return;
         }
         const rows = kind === 'notes'
-            ? noteRows(notes, archivedNotes, projects)
-            : kind === 'tasks' ? taskRows(tasks, projects) : projectRows(projects);
+            ? noteRows(notes, archivedNotes, projects, listItems)
+            : kind === 'tasks' ? taskRows(tasks, projects, subtasks) : projectRows(projects);
         const filename = `simpletracker-${kind}.csv`;
+        const uri = `${FileSystem.cacheDirectory}${filename}`;
         try {
-            const uri = `${FileSystem.cacheDirectory}${filename}`;
             await FileSystem.writeAsStringAsync(uri, toCsv(rows as Array<Record<string, unknown>>), { encoding: FileSystem.EncodingType.UTF8 });
             if (!(await Sharing.isAvailableAsync())) {
                 setStatusMessage('File sharing is not available on this device.');
@@ -284,6 +300,9 @@ export function SettingsScreen() {
             await Sharing.shareAsync(uri, { mimeType: 'text/csv', dialogTitle: `Share ${filename}` });
         } catch (error) {
             setStatusMessage(error instanceof Error ? error.message : 'Unable to export data.');
+        } finally {
+            // The export holds all of the user's data; don't leave it in the cache.
+            await FileSystem.deleteAsync(uri, { idempotent: true }).catch(() => undefined);
         }
     };
 
@@ -299,8 +318,8 @@ export function SettingsScreen() {
     };
 
     const themeLabel = themeMode === 'system' ? 'System default' : themeMode === 'light' ? 'Light' : 'Dark';
-    const hasPro = subscriptionState !== 'free';
-    const subscriptionLabel = subscriptionState === 'canceling' ? 'Canceling' : subscriptionState === 'trialing' ? 'Trial' : hasPro ? 'Pro' : 'Free';
+    const hasPro = !planUnknown && subscriptionState !== 'free';
+    const subscriptionLabel = planUnknown ? 'Unavailable' : subscriptionState === 'canceling' ? 'Canceling' : subscriptionState === 'trialing' ? 'Trial' : hasPro ? 'Pro' : 'Free';
     const exportCounts = useMemo(() => ({ notes: notes.length + archivedNotes.length, tasks: tasks.length, projects: projects.length }), [notes, archivedNotes, tasks, projects]);
 
     return (
@@ -326,12 +345,12 @@ export function SettingsScreen() {
                 <Card className="overflow-hidden p-5">
                     <View className="mb-3 flex-row items-center justify-between gap-3"><View><Text variant="titleLarge">Plan</Text></View><Pill compact>{entitlementLoading ? 'Loading…' : subscriptionLabel}</Pill></View>
                     {entitlementError ? <Text variant="bodySmall" style={{ color: theme.error }}>{entitlementError}</Text> : null}
-                    {subscriptionState === 'free' ? <Button variant="contained" icon={<MaterialCommunityIcons name="star-outline" size={18} color={theme.onPrimary} />} onPress={async () => { try { await redirectToCheckout(); await refreshEntitlement(); } catch (error) { setStatusMessage(error instanceof Error ? error.message : 'Unable to start checkout.'); } }}>Upgrade to Pro</Button> : <Button variant="outlined" icon={<MaterialCommunityIcons name="credit-card-outline" size={18} color={theme.primary} />} onPress={async () => { try { await redirectToBillingPortal(); await refreshEntitlement(); } catch (error) { setStatusMessage(error instanceof Error ? error.message : 'Unable to open billing.'); } }}>Manage subscription</Button>}
+                    {planUnknown ? <Button variant="outlined" onPress={() => { void refreshEntitlement(); }}>Retry</Button> : subscriptionState === 'free' ? <Button variant="contained" icon={<MaterialCommunityIcons name="star-outline" size={18} color={theme.onPrimary} />} onPress={async () => { try { await redirectToCheckout(); await refreshEntitlement(); } catch (error) { setStatusMessage(error instanceof Error ? error.message : 'Unable to start checkout.'); } }}>Upgrade to Pro</Button> : <Button variant="outlined" icon={<MaterialCommunityIcons name="credit-card-outline" size={18} color={theme.primary} />} onPress={async () => { try { await redirectToBillingPortal(); await refreshEntitlement(); } catch (error) { setStatusMessage(error instanceof Error ? error.message : 'Unable to open billing.'); } }}>Manage subscription</Button>}
                     {entitlement?.current_period_end ? <Text variant="bodySmall" className="mt-2">Plan date: {new Date(entitlement.current_period_end).toLocaleDateString()}</Text> : null}
                 </Card>
 
                 <Card className="overflow-hidden p-5">
-                    <View className="mb-3 flex-row items-center justify-between gap-3"><View><Text variant="titleLarge">Task notifications</Text></View><Switch value={notificationsEnabled} onValueChange={handleNotifications} disabled={notificationsLoading} trackColor={{ false: theme.outline, true: theme.primary }} thumbColor={notificationsEnabled ? theme.primary : theme.surface} /></View>
+                    <View className="mb-3 flex-row items-center justify-between gap-3"><View><Text variant="titleLarge">Task notifications</Text></View><Switch accessibilityLabel="Task notifications" value={notificationsEnabled} onValueChange={handleNotifications} disabled={notificationsLoading} trackColor={{ false: theme.outline, true: theme.primary }} thumbColor={notificationsEnabled ? theme.primary : theme.surface} /></View>
                     {notificationsLoading ? <ActivityIndicator color={theme.primary} /> : <Text variant="bodySmall">Reminders for open tasks with a due date. Choose which reminders you want below.</Text>}
                     {notificationsEnabled ? (
                         <View className="mt-3 border-t border-outline-variant pt-1 dark:border-outline-variant-dark">
@@ -342,7 +361,7 @@ export function SettingsScreen() {
                             ] as const).map(([kind, title, description]) => (
                                 <View key={kind} className="min-h-16 flex-row items-center justify-between gap-3 border-b border-outline-variant py-2 dark:border-outline-variant-dark">
                                     <View className="min-w-0 flex-1 gap-0.5"><Text variant="bodyLarge">{title}</Text><Text variant="bodySmall">{description}</Text></View>
-                                    <Switch value={reminderPrefs[kind]} onValueChange={(value) => handleReminderKind(kind, value)} disabled={pendingKind !== null} trackColor={{ false: theme.outline, true: theme.primary }} thumbColor={reminderPrefs[kind] ? theme.primary : theme.surface} />
+                                    <Switch accessibilityLabel={title} value={reminderPrefs[kind]} onValueChange={(value) => handleReminderKind(kind, value)} disabled={pendingKind !== null} trackColor={{ false: theme.outline, true: theme.primary }} thumbColor={reminderPrefs[kind] ? theme.primary : theme.surface} />
                                 </View>
                             ))}
                             <View className="min-h-16 flex-row items-center justify-between gap-3 border-b border-outline-variant py-2 dark:border-outline-variant-dark">
@@ -351,7 +370,7 @@ export function SettingsScreen() {
                             </View>
                             <View className="min-h-16 flex-row items-center justify-between gap-3 py-2">
                                 <View className="min-w-0 flex-1 gap-0.5"><Text variant="bodyLarge">Sound</Text><Text variant="bodySmall">Play a sound with each reminder.</Text></View>
-                                <Switch value={soundEnabled} onValueChange={handleSound} trackColor={{ false: theme.outline, true: theme.primary }} thumbColor={soundEnabled ? theme.primary : theme.surface} />
+                                <Switch accessibilityLabel="Reminder sound" value={soundEnabled} onValueChange={handleSound} trackColor={{ false: theme.outline, true: theme.primary }} thumbColor={soundEnabled ? theme.primary : theme.surface} />
                             </View>
                         </View>
                     ) : null}
@@ -359,7 +378,7 @@ export function SettingsScreen() {
 
                 <Card className="overflow-hidden p-5">
                     <View className="mb-3"><Text variant="titleLarge">Export data</Text><Text variant="bodySmall">All your data as CSV files.</Text></View>
-                    {hasPro ? <View className="gap-2"><Button variant="outlined" compact onPress={() => exportData('notes')}>Notes ({exportCounts.notes})</Button><Button variant="outlined" compact onPress={() => exportData('tasks')}>Tasks ({exportCounts.tasks})</Button><Button variant="outlined" compact onPress={() => exportData('projects')}>Projects ({exportCounts.projects})</Button></View> : <View className="flex-row items-center gap-2"><MaterialCommunityIcons name="lock-outline" size={18} color={theme.onSurfaceVariant} /><Text variant="bodySmall">Exports are available with Pro.</Text></View>}
+                    {hasPro ? <View className="gap-2"><Button variant="outlined" compact onPress={() => exportData('notes')}>Notes ({exportCounts.notes})</Button><Button variant="outlined" compact onPress={() => exportData('tasks')}>Tasks ({exportCounts.tasks})</Button><Button variant="outlined" compact onPress={() => exportData('projects')}>Projects ({exportCounts.projects})</Button></View> : <View className="flex-row items-center gap-2"><MaterialCommunityIcons name="lock-outline" size={18} color={theme.onSurfaceVariant} /><Text variant="bodySmall">{planUnknown ? 'Your plan could not be checked. Connect and retry.' : 'Exports are available with Pro.'}</Text></View>}
                 </Card>
 
                 <Card className="overflow-hidden p-5">

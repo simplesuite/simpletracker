@@ -64,4 +64,20 @@ export async function clearStoredSession(): Promise<void> {
     }
 }
 
+/**
+ * The user id of the session supabase-js has stored, even when its access token
+ * has expired. Used on a cold start without a network, where getSession() cannot
+ * refresh the token and reports no session although the user is still signed in.
+ */
+export async function readStoredUserId(): Promise<string | null> {
+    try {
+        const project = new URL(SUPABASE_URL).hostname.split('.')[0];
+        const raw = await AsyncStorage.getItem(`sb-${project}-auth-token`);
+        const id = raw ? (JSON.parse(raw) as { user?: { id?: unknown } })?.user?.id : null;
+        return typeof id === 'string' && id ? id : null;
+    } catch {
+        return null;
+    }
+}
+
 export { CONFIG_STORAGE_KEY };

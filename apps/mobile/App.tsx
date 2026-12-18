@@ -9,7 +9,8 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 import NetInfo from '@react-native-community/netinfo';
 import { setSyncEnabled, refreshOnResume, useNoteStore, useOfflineStore, useTaskStore, useProjectStore } from '@simpletracker/core';
 import { getUiTheme } from '@simpletracker/ui';
-import { supabase } from './src/lib/supabase';
+import { readStoredUserId, supabase, SUPABASE_URL } from './src/lib/supabase';
+import { adoptUser, wipeUserData } from './src/lib/wipeUserData';
 import { useAuthStore } from './src/store/authStore';
 import { isRecentResetRequest, parseAuthLink, RESET_REQUESTED_KEY } from './src/lib/authLinks';
 import { useThemeStore } from './src/store/themeStore';
@@ -58,7 +59,7 @@ export default function App() {
     }, []);
 
     const openPendingTask = useCallback(() => {
-        if (!pendingTaskID || !isAuthenticated || !navigationReady || !tasks.some((task) => task.recordID === pendingTaskID)) return;
+        if (!pendingTaskID || !isAuthenticated || recovering || !navigationReady || !tasks.some((task) => task.recordID === pendingTaskID)) return;
         // Already showing this task: don't stack a duplicate.
         const current = navigationRef.getCurrentRoute();
         const alreadyOpen = current?.name === 'TaskDetail' && (current.params as { id?: string } | undefined)?.id === pendingTaskID;
@@ -67,7 +68,7 @@ export default function App() {
             navigationRef.dispatch(StackActions.push('TaskDetail', { id: pendingTaskID }));
         }
         setPendingTaskID(null);
-    }, [isAuthenticated, navigationReady, pendingTaskID, tasks]);
+    }, [isAuthenticated, navigationReady, pendingTaskID, recovering, tasks]);
 
     useEffect(() => {
         let cancelled = false;
@@ -91,27 +92,37 @@ export default function App() {
         const link = parseAuthLink(url);
         if (!link || url === lastAuthLink.current) return;
         lastAuthLink.current = url;
+        // A link that fails must stay retryable: the same URL is delivered again
+        // when the user taps the email link a second time.
+        const fail = (title: string, message: string) => {
+            lastAuthLink.current = null;
+            Alert.alert(title, message);
+        };
         if (link.kind === 'error') {
-            Alert.alert('Reset link problem', link.message);
+            fail('Reset link problem', link.message);
             return;
         }
         // Only accept a link after this device asked for a reset, so another app
         // cannot sign the user in to someone else's account with a crafted link.
         const requestedAt = await AsyncStorage.getItem(RESET_REQUESTED_KEY);
         if (!isRecentResetRequest(requestedAt)) {
-            Alert.alert(
+            fail(
                 'Reset link not accepted',
                 'Request a new password reset from the sign-in screen, then open the link in that email on this device.',
             );
             return;
         }
+        // Set before the session exists so the signed-in screens never flash
+        // (and never start syncing) while the link is being exchanged.
         setRecovering(true);
-        const { error } = link.kind === 'recovery'
-            ? await supabase.auth.setSession({ access_token: link.accessToken, refresh_token: link.refreshToken })
-            : await supabase.auth.exchangeCodeForSession(link.code);
-        if (error) {
+        try {
+            const { error } = link.kind === 'recovery'
+                ? await supabase.auth.setSession({ access_token: link.accessToken, refresh_token: link.refreshToken })
+                : await supabase.auth.exchangeCodeForSession(link.code);
+            if (error) throw error;
+        } catch (error) {
             setRecovering(false);
-            Alert.alert('Reset link problem', error.message);
+            fail('Reset link problem', error instanceof Error ? error.message : 'Unable to open the reset link.');
             return;
         }
         await AsyncStorage.removeItem(RESET_REQUESTED_KEY);
@@ -125,46 +136,82 @@ export default function App() {
     }, [ready, handleAuthLink]);
 
     useEffect(() => {
+        // Session changes run one at a time so a wipe always finishes before the
+        // next account's sync is enabled.
+        let queue: Promise<void> = Promise.resolve();
         const apply = (userId: string | null) => {
-            setSession(userId);
-            setSyncEnabled(!!userId);
+            queue = queue.then(async () => {
+                if (userId) {
+                    // Wipes first when this device last held another account's data.
+                    await adoptUser(userId);
+                    setSession(userId);
+                    setSyncEnabled(true);
+                } else {
+                    setSyncEnabled(false);
+                    setSession(null);
+                    await wipeUserData();
+                }
+            }).catch(() => undefined);
+            return queue;
         };
-        supabase.auth.getSession().then(({ data: { session } }) => {
-            apply(session?.user?.id ?? null);
+        supabase.auth.getSession().then(async ({ data: { session }, error }) => {
+            let userId = session?.user?.id ?? null;
+            // Offline with an expired access token: getSession cannot refresh it
+            // and reports no session. Keep the user in with their local data; a
+            // real auth failure later arrives as SIGNED_OUT.
+            if (!userId && error && /Retryable/i.test(error.name)) userId = await readStoredUserId();
+            await apply(userId);
+            setReady(true);
+        }).catch(async () => {
+            await apply(await readStoredUserId());
             setReady(true);
         });
-        const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
-            apply(session?.user?.id ?? null);
+        const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
+            // The initial state is resolved by getSession above, including the
+            // offline case where this event carries no session.
+            if (event === 'INITIAL_SESSION' && !session) return;
+            void apply(session?.user?.id ?? null);
         });
         return () => subscription.unsubscribe();
     }, [setSession]);
 
     useEffect(() => {
-        if (isAuthenticated) {
+        // Not while choosing a new password: the reset link's account must not
+        // start loading data before the user has finished (or cancelled) recovery.
+        if (isAuthenticated && !recovering) {
             useNoteStore.getState().fetchNotes();
             useNoteStore.getState().fetchArchivedNotes();
             useTaskStore.getState().fetchTasks();
             useProjectStore.getState().fetchProjects();
         }
-    }, [isAuthenticated]);
+    }, [isAuthenticated, recovering]);
 
     // React Native has no navigator.onLine, so without this isOnline was always
     // true on mobile. "Reachable" is null while NetInfo is still probing; only
     // an explicit false counts as offline so a slow probe doesn't block writes.
     useEffect(() => {
+        // The default probe hits a Google URL, which reports LAN-only and
+        // self-hosted backends (or networks that block it) as offline. Probe the
+        // configured backend instead; any answer below 500 means it is reachable.
+        NetInfo.configure({
+            reachabilityUrl: `${SUPABASE_URL}/auth/v1/health`,
+            reachabilityTest: async (response) => response.status < 500,
+            reachabilityRequestTimeout: 15000,
+        });
         return NetInfo.addEventListener((state) => {
             const online = state.isConnected !== false && state.isInternetReachable !== false;
             const store = useOfflineStore.getState();
             const cameBack = online && !store.isOnline;
             if (store.isOnline !== online) store.setIsOnline(online);
-            if (cameBack && useAuthStore.getState().isAuthenticated) void refreshOnResume();
+            // 0: a resume refresh that just failed offline must not throttle the catch-up pull.
+            if (cameBack && useAuthStore.getState().isAuthenticated) void refreshOnResume(0);
         });
     }, []);
 
     useEffect(() => {
-        if (isAuthenticated) void syncLocalTaskNotifications(tasks);
+        if (isAuthenticated && !recovering) void syncLocalTaskNotifications(tasks);
         else void cancelLocalTaskNotifications();
-    }, [isAuthenticated, tasks]);
+    }, [isAuthenticated, recovering, tasks]);
 
     useEffect(() => {
         if (!isAuthenticated) return;

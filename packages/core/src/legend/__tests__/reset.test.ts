@@ -1,21 +1,29 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 // Each fake collection carries its own pending count and clearPersist behaviour.
-type FakeCollection = { name: string; pending: number; clearPersist: ReturnType<typeof vi.fn> };
+type FakeCollection = { name: string; pending: number; clearPersist: ReturnType<typeof vi.fn>; set: (v: unknown) => void };
 
 const state = vi.hoisted(() => ({
     online: true,
     // reset.ts captures these objects once at import time, so they are created up
     // front and reset between tests rather than replaced.
-    collections: Array.from({ length: 6 }, (_, index) => ({ name: `c${index}`, pending: 0, clearPersist: undefined as unknown })) as FakeCollection[],
+    collections: Array.from({ length: 6 }, (_, index) => ({ name: `c${index}`, pending: 0, clearPersist: undefined as unknown, set: (v: unknown) => { state.sets.push([`c${index}`, v]); } })) as FakeCollection[],
     waited: [] as string[],
     drainTo: null as number | null,
     setSyncEnabled: vi.fn(),
+    clearRejected: vi.fn(),
+    setStates: [] as string[],
+    sets: [] as Array<[string, unknown]>,
 }));
 
-vi.mock('@legendapp/state', () => ({ syncState: (obs: FakeCollection) => obs }));
+vi.mock('@legendapp/state', () => ({
+    syncState: (obs: FakeCollection) => obs,
+    beginBatch: () => undefined,
+    endBatch: () => undefined,
+    internal: { globalState: { isLoadingRemote: false } },
+}));
 vi.mock('../config', () => ({ setSyncEnabled: state.setSyncEnabled }));
-vi.mock('../../store/offlineStore', () => ({ useOfflineStore: { getState: () => ({ isOnline: state.online }) } }));
+vi.mock('../../store/offlineStore', () => ({ useOfflineStore: { getState: () => ({ isOnline: state.online, clearRejectedWrites: state.clearRejected }) } }));
 vi.mock('../refresh', () => ({
     pendingSetCount: (obs: FakeCollection) => obs.pending,
     waitForPendingSetsToDrain: async (obs: FakeCollection) => {
@@ -26,14 +34,17 @@ vi.mock('../refresh', () => ({
 vi.mock('../../store/noteStore', () => ({
     get notes$() { return state.collections[0]; },
     get noteListItems$() { return state.collections[1]; },
+    useNoteStore: { setState: () => state.setStates.push('notes') },
 }));
 vi.mock('../../store/taskStore', () => ({
     get tasks$() { return state.collections[2]; },
     get subtasks$() { return state.collections[3]; },
+    useTaskStore: { setState: () => state.setStates.push('tasks') },
 }));
 vi.mock('../../store/projectStore', () => ({
     get projects$() { return state.collections[4]; },
     get projectShares$() { return state.collections[5]; },
+    useProjectStore: { setState: () => state.setStates.push('projects') },
 }));
 
 import { clearLocalData, countUnsyncedChanges, syncBeforeSignOut } from '../reset';
@@ -50,6 +61,9 @@ function setCollections(pending: number[] = [0, 0, 0, 0, 0, 0], failing: number[
 beforeEach(() => {
     state.online = true;
     state.waited = [];
+    state.sets = [];
+    state.setStates = [];
+    state.clearRejected.mockClear();
     state.drainTo = null;
     state.setSyncEnabled.mockClear();
     setCollections();
@@ -94,6 +108,14 @@ describe('clearLocalData', () => {
         expect(state.setSyncEnabled).toHaveBeenCalledWith(false);
         state.collections.forEach((c) => expect(c.clearPersist).toHaveBeenCalledTimes(1));
         expect(result).toEqual({ cleared: true, discardedChanges: 0 });
+    });
+
+    it('empties the observables and Zustand stores and clears rejected writes', async () => {
+        await clearLocalData();
+        expect(state.sets).toHaveLength(6);
+        expect(state.sets.every(([, v]) => JSON.stringify(v) === '{}')).toBe(true);
+        expect(state.setStates).toEqual(['notes', 'tasks', 'projects']);
+        expect(state.clearRejected).toHaveBeenCalledTimes(1);
     });
 
     it('reports how many unsynced changes it discarded', async () => {

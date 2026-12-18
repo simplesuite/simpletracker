@@ -3,6 +3,7 @@ import { Animated, Easing, Keyboard, Pressable, Text as NativeText, View, type L
 import { CommonActions } from '@react-navigation/native';
 import { BottomTabBarHeightCallbackContext, type BottomTabBarProps } from '@react-navigation/bottom-tabs';
 import { useColorScheme } from 'nativewind';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { getUiTheme } from '@simpletracker/ui';
 import { useThemeStore } from '../../store/themeStore';
 
@@ -14,6 +15,7 @@ const EASING = Easing.bezier(0.22, 1, 0.36, 1);
 
 export function FloatingTabBar({ state, descriptors, navigation }: BottomTabBarProps) {
     const onHeightChange = useContext(BottomTabBarHeightCallbackContext);
+    const bottomInset = useSafeAreaInsets().bottom;
     const { effectiveTheme } = useThemeStore();
     const { setColorScheme } = useColorScheme();
     const focusedRoute = state.routes[state.index];
@@ -68,14 +70,17 @@ export function FloatingTabBar({ state, descriptors, navigation }: BottomTabBarP
     const inactiveIconColor = theme.onSurfaceVariant;
 
     const handleLayout = (event: LayoutChangeEvent) => {
-        onHeightChange?.(event.nativeEvent.layout.height);
+        // The bar floats above the system navigation area, so screens must also
+        // keep clear of the inset it sits on.
+        onHeightChange?.(event.nativeEvent.layout.height + bottomInset);
     };
 
     return (
         <View
             onLayout={handleLayout}
-            className="absolute bottom-3 left-3 right-3 rounded-[30px] border px-1 py-1"
+            className="absolute left-3 right-3 rounded-[30px] border px-1 py-1"
             style={{
+                bottom: 12 + bottomInset,
                 backgroundColor: effectiveTheme === 'dark' ? 'rgba(32, 32, 35, 0.82)' : 'rgba(255, 255, 255, 0.9)',
                 borderColor: effectiveTheme === 'dark' ? 'rgba(71, 85, 105, 0.65)' : 'rgba(203, 213, 225, 0.7)',
                 elevation: 4,
