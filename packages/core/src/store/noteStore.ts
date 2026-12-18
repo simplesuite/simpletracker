@@ -67,10 +67,19 @@ interface NoteStore {
     shareNote: (noteID: string, userID: string) => Promise<boolean>;
     unshareNote: (noteID: string, sharedToID: string) => Promise<boolean>;
     getSharesForNote: (noteID: string) => Promise<NoteShared[]>;
+    /** Like getSharesForNote but returns null when the lookup failed, so callers can tell "failed" from "not shared". */
+    loadSharesForNote: (noteID: string) => Promise<NoteShared[] | null>;
 
     // List item operations
     fetchListItems: (noteID: string) => Promise<void>;
     addListItem: (noteID: string, title: string) => Promise<NoteListItem | null>;
+    /**
+     * Add several items in one synchronous pass (unique, ascending indexOrder) and settle once.
+     * All-or-nothing: on any failure the items it created are removed again and null is returned.
+     */
+    addListItems: (noteID: string, entries: { title: string; isCompleted?: boolean }[]) => Promise<NoteListItem[] | null>;
+    /** Delete every list item of a note in one pass. Returns false (and reports via `error`) on failure. */
+    deleteAllListItems: (noteID: string) => Promise<boolean>;
     toggleListItem: (itemID: string) => Promise<boolean>;
     updateListItemTitle: (itemID: string, title: string) => Promise<boolean>;
     deleteListItem: (itemID: string) => Promise<boolean>;
@@ -95,6 +104,18 @@ function noteIsShared(note: Note): boolean {
         sharedNoteIDs,
         sharedProjectIDs
     );
+}
+
+/** Live list items of a note, read from the synced observable (the zustand map lags by a frame). */
+function liveListItems(noteID: string): NoteListItem[] {
+    return Object.values(noteListItems$.peek() || {}).filter((i) => i && i.noteID === noteID) as NoteListItem[];
+}
+
+const NOT_OWNER_ERROR = 'Only the note owner can do this.';
+
+/** Pin, archive and delete change the owner's single shared row, so only the creator may do them. */
+function notCreator(note: Note | undefined): boolean {
+    return !!note && note.creatorID !== currentUserID();
 }
 
 /** Find a note across all local buckets. */
@@ -222,6 +243,11 @@ export const useNoteStore = create<NoteStore>((set, get) => ({
             return false;
         }
 
+        if (notCreator(note)) {
+            set({ error: NOT_OWNER_ERROR });
+            return false;
+        }
+
         if (noteIsShared(note) && !useOfflineStore.getState().isOnline) {
             set({ error: 'Shared items require an internet connection' });
             return false;
@@ -242,6 +268,11 @@ export const useNoteStore = create<NoteStore>((set, get) => ({
         const note = findNote(id);
         if (!note) {
             set({ error: 'Note not found' });
+            return false;
+        }
+
+        if (notCreator(note)) {
+            set({ error: NOT_OWNER_ERROR });
             return false;
         }
 
@@ -268,6 +299,11 @@ export const useNoteStore = create<NoteStore>((set, get) => ({
             return false;
         }
 
+        if (notCreator(note)) {
+            set({ error: NOT_OWNER_ERROR });
+            return false;
+        }
+
         if (noteIsShared(note) && !useOfflineStore.getState().isOnline) {
             set({ error: 'Shared items require an internet connection' });
             return false;
@@ -286,6 +322,11 @@ export const useNoteStore = create<NoteStore>((set, get) => ({
 
     deleteNote: async (id) => {
         const note = findNote(id);
+
+        if (notCreator(note)) {
+            set({ error: NOT_OWNER_ERROR });
+            return false;
+        }
 
         if (note && noteIsShared(note) && !useOfflineStore.getState().isOnline) {
             set({ error: 'Shared items require an internet connection' });
@@ -416,6 +457,25 @@ export const useNoteStore = create<NoteStore>((set, get) => ({
         }
     },
 
+    loadSharesForNote: async (noteID) => {
+        try {
+            await ensureSession();
+            const { data, error } = await getSupabase()
+                .from('notes_shared')
+                .select('*')
+                .eq('noteID', noteID);
+
+            if (error) {
+                set({ error: error.message });
+                return null;
+            }
+            return (data || []) as NoteShared[];
+        } catch (err: any) {
+            set({ error: err.message || 'Failed to get shares' });
+            return null;
+        }
+    },
+
     // ─── List item operations ───────────────────────────────────────────────
     // List items sync via noteListItems$. fetchListItems just activates syncing;
     // the bridge groups them by noteID into the store's listItems map.
@@ -430,7 +490,9 @@ export const useNoteStore = create<NoteStore>((set, get) => ({
             return null;
         }
 
-        const existing = get().listItems[noteID] || [];
+        // Read the live observable: the zustand map is refreshed a frame later, so
+        // back-to-back adds would otherwise see a stale max/count.
+        const existing = liveListItems(noteID);
         if (existing.length >= 100) {
             set({ error: 'Maximum of 100 items per list reached' });
             return null;
@@ -474,6 +536,74 @@ export const useNoteStore = create<NoteStore>((set, get) => ({
         }
         set({ error: null });
         return newItem;
+    },
+
+    addListItems: async (noteID, entries) => {
+        const titles = entries.map((e) => e.title.trim());
+        if (titles.some((t) => !t)) {
+            set({ error: 'List items cannot be blank' });
+            return null;
+        }
+        if (titles.some((t) => t.length > 255)) {
+            set({ error: 'List item must not exceed 255 characters' });
+            return null;
+        }
+        const existing = liveListItems(noteID);
+        if (existing.length + titles.length > 100) {
+            set({ error: 'Maximum of 100 items per list reached' });
+            return null;
+        }
+        const parentNote = findNote(noteID);
+        if (parentNote && noteIsShared(parentNote) && !useOfflineStore.getState().isOnline) {
+            set({ error: 'Shared items require an internet connection' });
+            return null;
+        }
+
+        const now = Date.now();
+        let order = existing.reduce((max, item) => Math.max(max, item.indexOrder), 0);
+        const created: NoteListItem[] = entries.map((entry, i) => {
+            order += 1000;
+            return {
+                recordID: uuidv4(),
+                noteID,
+                title: titles[i],
+                isCompleted: !!entry.isCompleted,
+                indexOrder: order,
+                createdAt: now,
+                updatedAt: now,
+            };
+        });
+
+        clearSyncError(noteListItems$);
+        for (const item of created) noteListItems$[item.recordID].set(item as any);
+        if (parentNote) notes$[noteID].assign({ updatedAt: now } as any);
+
+        const saved = await waitForListItemWritesToSettle();
+        if (!saved.saved) {
+            for (const item of created) noteListItems$[item.recordID].delete();
+            await waitForListItemWritesToSettle();
+            setNoteWriteError(set, 'add list items', saved);
+            return null;
+        }
+        set({ error: null });
+        return created;
+    },
+
+    deleteAllListItems: async (noteID) => {
+        const parentNote = findNote(noteID);
+        if (parentNote && noteIsShared(parentNote) && !useOfflineStore.getState().isOnline) {
+            set({ error: 'Shared items require an internet connection' });
+            return false;
+        }
+        clearSyncError(noteListItems$);
+        for (const item of liveListItems(noteID)) noteListItems$[item.recordID].delete();
+        const saved = await waitForListItemWritesToSettle();
+        if (!saved.saved) {
+            setNoteWriteError(set, 'delete list items', saved);
+            return false;
+        }
+        set({ error: null });
+        return true;
     },
 
     toggleListItem: async (itemID) => {

@@ -156,24 +156,38 @@ export async function lookupUserByID(
 }
 
 /**
+ * Builds the PostgREST `or()` filter for a user search. Values are double-quoted so
+ * `,` `(` `)` cannot start new clauses, and `\`, `"`, `%` and `_` are escaped so the
+ * query is matched literally instead of acting as a LIKE wildcard.
+ */
+export function buildUserSearchFilter(query: string): string {
+    const likeEscaped = query.trim().replace(/[\\%_]/g, '\\$&');
+    const quoted = `"%${likeEscaped.replace(/[\\"]/g, '\\$&')}%"`;
+    return `fullName.ilike.${quoted},email.ilike.${quoted}`;
+}
+
+/**
  * Searches public.users by name or email (case-insensitive, partial match).
  * Returns up to 10 matching users excluding the current user.
+ * By default a failed request yields []; pass `{ throwOnError: true }` to get the error instead.
  */
 export async function searchUsers(
     query: string,
-    currentUserID: string
+    currentUserID: string,
+    options: { throwOnError?: boolean } = {}
 ): Promise<{ recordID: string; fullName: string; email: string }[]> {
-    const trimmed = query.trim();
+    const trimmed = query.trim().slice(0, 100);
     if (!trimmed) return [];
 
     const { data, error } = await getSupabase()
         .from('users')
         .select('recordID, fullName, email')
         .neq('recordID', currentUserID)
-        .or(`fullName.ilike.%${trimmed}%,email.ilike.%${trimmed}%`)
+        .or(buildUserSearchFilter(trimmed))
         .limit(10);
 
     if (error || !data) {
+        if (options.throwOnError) throw new Error(error?.message || 'User search failed');
         return [];
     }
 

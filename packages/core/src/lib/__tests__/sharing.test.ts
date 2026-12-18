@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { isSharedItem } from '../sharing';
+import { isSharedItem, buildUserSearchFilter } from '../sharing';
 import type { Note, Task, NoteShared, ProjectShared } from '../../types/index';
 
 const now = Date.now();
@@ -103,5 +103,18 @@ describe('isSharedItem', () => {
         ];
         // A task with the same recordID as a noteShare's noteID should not match
         expect(isSharedItem(task, 'user-1', noteShares, [])).toBe(false);
+    });
+});
+
+describe('buildUserSearchFilter', () => {
+    it('quotes the value so commas and parentheses cannot add clauses', () => {
+        expect(buildUserSearchFilter('Smith, John')).toBe('fullName.ilike."%Smith, John%",email.ilike."%Smith, John%"');
+        expect(buildUserSearchFilter('a),email.eq.x')).toContain('"%a),email.eq.x%"');
+    });
+
+    it('escapes LIKE wildcards, backslashes and double quotes', () => {
+        expect(buildUserSearchFilter('50%_off')).toBe('fullName.ilike."%50\\\\%\\\\_off%",email.ilike."%50\\\\%\\\\_off%"');
+        expect(buildUserSearchFilter('a"b')).toContain('"%a\\"b%"');
+        expect(buildUserSearchFilter('a\\b')).toContain('"%a\\\\\\\\b%"');
     });
 });
