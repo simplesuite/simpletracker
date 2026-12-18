@@ -50,6 +50,7 @@ import { useOfflineStore } from '@simpletracker/core';
 import { validateTaskTitle } from '@simpletracker/core';
 import { isSharedItem } from '@simpletracker/core';
 import { supabase } from "../lib/supabase";
+import { DraftTextField } from './DraftTextField';
 import type { Task, Subtask, ProjectShared, NoteShared } from '@simpletracker/core';
 
 interface TaskDetailPageProps {
@@ -892,35 +893,21 @@ export default function TaskDetailPage({ id: idProp, onBack, backLabel = 'Back' 
                 disabled={isShared && !isOnline}
               />
             </ListItemIcon>
-            <TextField
-              variant="standard"
-              fullWidth
-              multiline
-              inputRef={(el) => {
-                if (el && st.recordID === focusedSubtaskId) {
-                  el.focus();
-                  setFocusedSubtaskId(null);
-                }
-              }}
-              onFocus={() => {
-                setSelectedSubtaskId(st.recordID);
-              }}
-              onBlur={() => {
-                if (selectedSubtaskId === st.recordID)
-                  setSelectedSubtaskId(null);
-              }}
+            <DraftTextField
               value={st.title}
-              onChange={(e) =>
-                updateSubtaskTitle(st.recordID, e.target.value)
-              }
-              onKeyDown={(e) => {
-                if (e.key === "Enter" && !e.shiftKey) {
-                  e.preventDefault();
-                  handleAddSubtask();
-                }
+              allowEmpty={false}
+              onFocusChange={(focused) => {
+                if (focused) setFocusedSubtaskId((cur) => (cur === st.recordID ? null : cur));
+                setSelectedSubtaskId((cur) =>
+                  focused ? st.recordID : cur === st.recordID ? null : cur,
+                );
               }}
+              autoFocus={st.recordID === focusedSubtaskId}
+              onCommit={(newTitle) => {
+                void updateSubtaskTitle(st.recordID, newTitle);
+              }}
+              onEnter={handleAddSubtask}
               disabled={isShared && !isOnline}
-              slotProps={{ htmlInput: { maxLength: 255 } }}
               sx={{
                 flex: 1,
                 minWidth: 0,
