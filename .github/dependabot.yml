@@ -21,6 +21,7 @@ updates:
       - dependency-name: "react-native"
       - dependency-name: "react-native-*"
       - dependency-name: "react"
+      - dependency-name: "react-dom"
       - dependency-name: "nativewind"
       - dependency-name: "@react-navigation/*"
 
