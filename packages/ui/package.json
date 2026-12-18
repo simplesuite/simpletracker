@@ -22,6 +22,6 @@
     "nativewind": "4.2.6",
     "react": "19.2.3",
     "react-native": "0.86.3",
-    "typescript": "~6.0.3"
+    "typescript": "~7.0.2"
   }
 }
