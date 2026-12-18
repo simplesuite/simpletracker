@@ -4,6 +4,7 @@ import { Button, Card, Dialog, Text, TextField, getUiTheme } from '@simpletracke
 import { checkBackendReachable, validateBackendKey, validateBackendUrl } from '@simpletracker/core';
 import { PRODUCTION_URL, supabase, SUPABASE_URL } from '../lib/supabase';
 import { resetBackendConfig, saveBackendConfig } from '../lib/backendConfig';
+import { useAuthStore } from '../store/authStore';
 import { useThemeStore } from '../store/themeStore';
 
 export function SignInScreen({ navigation }: { navigation: any }) {
@@ -12,28 +13,35 @@ export function SignInScreen({ navigation }: { navigation: any }) {
     const [email, setEmail] = useState('');
     const [password, setPassword] = useState('');
     const [error, setError] = useState<string | null>(null);
-    const [notice, setNotice] = useState<string | null>(null);
     const [loading, setLoading] = useState(false);
     const [backendDialogOpen, setBackendDialogOpen] = useState(false);
     const [backendUrl, setBackendUrl] = useState('');
     const [backendKey, setBackendKey] = useState('');
     const [backendSaving, setBackendSaving] = useState(false);
     const [usingCustomBackend, setUsingCustomBackend] = useState(SUPABASE_URL !== PRODUCTION_URL);
+    // The running client keeps its old backend until the app restarts, so after a
+    // change sign-in is disabled instead of sending credentials to the wrong server.
+    const restartRequired = useAuthStore((s) => s.backendRestartRequired);
+    const setRestartRequired = useAuthStore((s) => s.setBackendRestartRequired);
 
     const signIn = async () => {
+        if (restartRequired) return;
         setLoading(true);
         setError(null);
-        setNotice(null);
-        const { error: signInError } = await supabase.auth.signInWithPassword({ email, password });
-        if (signInError) setError(signInError.message);
-        setLoading(false);
+        try {
+            const { error: signInError } = await supabase.auth.signInWithPassword({ email: email.trim(), password });
+            if (signInError) setError(signInError.message);
+        } catch (err) {
+            setError(err instanceof Error ? err.message : 'Unable to sign in. Check your connection and try again.');
+        } finally {
+            setLoading(false);
+        }
     };
 
     const openBackendSettings = () => {
         setBackendUrl(usingCustomBackend ? SUPABASE_URL : '');
         setBackendKey('');
         setError(null);
-        setNotice(null);
         setBackendDialogOpen(true);
     };
 
@@ -60,9 +68,9 @@ export function SignInScreen({ navigation }: { navigation: any }) {
             }
             await saveBackendConfig({ url: urlCheck.url, anonKey: keyCheck.key });
             setUsingCustomBackend(true);
+            setRestartRequired(true);
             setBackendDialogOpen(false);
             setBackendKey('');
-            setNotice('Custom backend saved. Close and reopen the app to apply it.');
         } catch {
             setError('Unable to save the backend configuration.');
         } finally {
@@ -79,8 +87,8 @@ export function SignInScreen({ navigation }: { navigation: any }) {
                     try {
                         await resetBackendConfig();
                         setUsingCustomBackend(false);
+                        setRestartRequired(true);
                         setBackendDialogOpen(false);
-                        setNotice('Production backend restored. Restart the app to apply it.');
                     } catch {
                         setError('Unable to restore the production backend.');
                     }
@@ -114,7 +122,7 @@ export function SignInScreen({ navigation }: { navigation: any }) {
                     </Text>
 
                     {error ? <Text variant="bodySmall" className="mb-3" style={{ color: theme.error }}>{error}</Text> : null}
-                    {notice ? <Text variant="bodySmall" className="mb-3" style={{ color: theme.primary }}>{notice}</Text> : null}
+                    {restartRequired ? <Text variant="bodySmall" className="mb-3" style={{ color: theme.primary }}>Backend changed. Close and reopen the app to apply it. Sign in is disabled until then.</Text> : null}
 
                     <TextField
                         label="Email"
@@ -123,6 +131,7 @@ export function SignInScreen({ navigation }: { navigation: any }) {
                         autoCapitalize="none"
                         keyboardType="email-address"
                         autoComplete="email"
+                        autoCorrect={false}
                         className="mb-3"
                     />
                     <TextField
@@ -133,16 +142,16 @@ export function SignInScreen({ navigation }: { navigation: any }) {
                         autoComplete="password"
                         className="mb-3"
                     />
-                    <Button onPress={signIn} loading={loading} disabled={loading} className="mt-1">
+                    <Button onPress={signIn} loading={loading} disabled={loading || restartRequired} className="mt-1">
                         Sign in
                     </Button>
 
-                    <Button variant="text" compact onPress={() => navigation.navigate('ForgotPassword')} className="self-center mt-2">
+                    <Button variant="text" compact onPress={() => navigation.navigate('ForgotPassword')} disabled={restartRequired} className="self-center mt-2">
                         Forgot password?
                     </Button>
                     <Text variant="body" className="mt-3 text-center">
                         New to simpleTracker?{' '}
-                        <Text className="font-bold" style={{ color: theme.primary }} onPress={() => navigation.navigate('SignUp')}>
+                        <Text className="font-bold" style={{ color: theme.primary }} onPress={() => { if (!restartRequired) navigation.navigate('SignUp'); }}>
                             Create an account
                         </Text>
                     </Text>

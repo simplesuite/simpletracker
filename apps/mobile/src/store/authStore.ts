@@ -10,6 +10,9 @@ interface AuthState {
     isAuthenticated: boolean;
     /** True while the user is choosing a new password after opening a reset link. */
     recovering: boolean;
+    /** A backend change was saved; the running client still points at the old one until restart. */
+    backendRestartRequired: boolean;
+    setBackendRestartRequired: (value: boolean) => void;
     setSession: (userId: string | null) => void;
     setRecovering: (recovering: boolean) => void;
 }
@@ -18,7 +21,9 @@ export const useAuthStore = create<AuthState>((set) => ({
     userId: '',
     isAuthenticated: false,
     recovering: false,
+    backendRestartRequired: false,
+    setBackendRestartRequired: (backendRestartRequired) => set({ backendRestartRequired }),
     setSession: (userId) =>
-        set({ userId: userId ?? '', isAuthenticated: !!userId }),
+        set(userId ? { userId, isAuthenticated: true } : { userId: '', isAuthenticated: false, recovering: false }),
     setRecovering: (recovering) => set({ recovering }),
 }));

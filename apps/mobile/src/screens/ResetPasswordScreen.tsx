@@ -17,6 +17,13 @@ export function ResetPasswordScreen() {
     const [showPassword, setShowPassword] = useState(false);
     const setRecovering = useAuthStore((s) => s.setRecovering);
 
+    // Leave recovery: end the temporary session from the link so the user is
+    // back at Sign in instead of being let into the account unchallenged.
+    const cancelRecovery = async () => {
+        try { await supabase.auth.signOut({ scope: 'local' }); } catch { /* the state reset below still applies */ }
+        setRecovering(false);
+    };
+
     const validatePassword = (value: string) => value.length >= 8;
 
     const handleResetPassword = async () => {
@@ -85,6 +92,7 @@ export function ResetPasswordScreen() {
                     />
                     <TextField label="Confirm new password" value={confirmPassword} onChangeText={setConfirmPassword} secureTextEntry={!showPassword} autoComplete="password-new" className="mb-3" />
                     <Button onPress={handleResetPassword} loading={loading} disabled={loading || newPassword.length < 8} className="mt-1">Reset password</Button>
+                    <Button variant="text" compact onPress={cancelRecovery} disabled={loading} className="mt-2 self-center">Cancel</Button>
                 </Card>
             </View>
         </KeyboardAvoidingView>
