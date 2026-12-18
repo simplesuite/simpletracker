@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, RefreshControl, ScrollView, Text as NativeText, TextInput, View } from 'react-native';
 import { useBottomTabBarHeight } from '@react-navigation/bottom-tabs';
 import { useNavigation } from '@react-navigation/native';
@@ -12,6 +12,7 @@ import type { TasksStackParamList } from '../navigation/types';
 import { useThemeStore } from '../store/themeStore';
 import { Button, Dialog, Pill, Snackbar, Surface, getUiTheme } from '@simpletracker/ui';
 import dayjs from 'dayjs';
+import { dayBoundaries } from '../lib/taskForm';
 
 type Nav = NativeStackNavigationProp<TasksStackParamList, 'TasksList'>;
 
@@ -21,6 +22,33 @@ async function waitForStoreRecord(isPresent: () => boolean): Promise<boolean> {
         await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
     }
     return isPresent();
+}
+
+// Small outlined chip used for due-date / recurring / project metadata,
+// mirroring the web task list's secondary-row chips. Declared at module level so
+// React keeps the same component type between renders.
+function MetaChip({ label, tone = 'default', icon, theme }: { label: string; tone?: 'default' | 'error' | 'warning' | 'secondary'; icon?: keyof typeof MaterialCommunityIcons.glyphMap; theme: ReturnType<typeof getUiTheme> }) {
+    // The design system has no dedicated "warning" token; the amber `primary`
+    // is the closest analog to the web app's warning color.
+    const toneClasses = {
+        default: 'border-outline-variant dark:border-outline-variant-dark',
+        error: 'border-error dark:border-error-dark',
+        warning: 'border-primary dark:border-primary',
+        secondary: 'border-secondary dark:border-secondary',
+    }[tone];
+    const toneText = {
+        default: 'text-on-surface-variant dark:text-on-surface-variant-dark',
+        error: 'text-error dark:text-error-dark',
+        warning: 'text-primary dark:text-primary',
+        secondary: 'text-secondary dark:text-secondary',
+    }[tone];
+    const iconColor = { default: theme.onSurfaceVariant, error: theme.error, warning: theme.primary, secondary: theme.secondary }[tone];
+    return (
+        <View className={`flex-row items-center self-start rounded-full border px-2 py-0.5 ${toneClasses}`}>
+            {icon ? <MaterialCommunityIcons name={icon} size={12} color={iconColor} style={{ marginRight: 3 }} /> : null}
+            <NativeText numberOfLines={1} className={`text-xs font-medium ${toneText}`}>{label}</NativeText>
+        </View>
+    );
 }
 
 type TaskSection = {
@@ -80,17 +108,30 @@ export function TasksListScreen() {
         }
     };
 
+    const creatingRef = useRef(false);
     const onAdd = async () => {
-        const task = await createBlankTask();
-        const createError = useTaskStore.getState().error;
-        if (createError) {
-            setActionError(createError);
-            return;
+        if (creatingRef.current) return;
+        creatingRef.current = true;
+        try {
+            const task = await createBlankTask();
+            const createError = useTaskStore.getState().error;
+            if (createError) {
+                setActionError(createError);
+                return;
+            }
+            const visible = await waitForStoreRecord(() => useTaskStore.getState().tasks.some((item) => item.recordID === task.recordID));
+            if (visible) openDetail(navigation, 'TaskDetail', task.recordID);
+            else setActionError(useTaskStore.getState().error ?? 'Unable to create task. Check your connection and try again.');
+        } finally {
+            creatingRef.current = false;
         }
-        const visible = await waitForStoreRecord(() => useTaskStore.getState().tasks.some((item) => item.recordID === task.recordID));
-        if (visible) openDetail(navigation, 'TaskDetail', task.recordID);
-        else setActionError(useTaskStore.getState().error ?? 'Unable to create task. Check your connection and try again.');
     };
+
+    const projectCounts = useMemo(() => {
+        const counts = new Map<string, number>();
+        for (const task of tasks) if (task.projectID) counts.set(task.projectID, (counts.get(task.projectID) ?? 0) + 1);
+        return counts;
+    }, [tasks]);
 
     const openTasks = tasks.filter((task) => task.status === 'open');
     const completedTasks = tasks.filter((task) => task.status === 'completed');
@@ -113,11 +154,8 @@ export function TasksListScreen() {
     });
 
     const { overdueTasks, dueTodayTasks, dueTomorrowTasks, dueThisWeekTasks, upcomingTasks, noDueDateTasks } = (() => {
-        const now = new Date();
-        const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
-        const todayEnd = todayStart + 24 * 60 * 60 * 1000 - 1;
-        const tomorrowEnd = todayStart + 2 * 24 * 60 * 60 * 1000 - 1;
-        const weekEnd = todayStart + 7 * 24 * 60 * 60 * 1000 - 1;
+        // Calendar-day boundaries: a day is 23 or 25 h long across DST changes.
+        const { todayStart, tomorrowStart, dayAfterTomorrowStart, weekEndExclusive } = dayBoundaries();
 
         const overdue: Task[] = [];
         const dueToday: Task[] = [];
@@ -129,9 +167,9 @@ export function TasksListScreen() {
         for (const task of sortedTasks) {
             if (task.dueDate == null) noDueDate.push(task);
             else if (task.dueDate < todayStart) overdue.push(task);
-            else if (task.dueDate <= todayEnd) dueToday.push(task);
-            else if (task.dueDate <= tomorrowEnd) dueTomorrow.push(task);
-            else if (task.dueDate <= weekEnd) dueThisWeek.push(task);
+            else if (task.dueDate < tomorrowStart) dueToday.push(task);
+            else if (task.dueDate < dayAfterTomorrowStart) dueTomorrow.push(task);
+            else if (task.dueDate < weekEndExclusive) dueThisWeek.push(task);
             else upcoming.push(task);
         }
 
@@ -155,11 +193,7 @@ export function TasksListScreen() {
         ...(filteredCompletedTasks.length > 0 ? [{ key: 'completed', title: 'Completed', data: filteredCompletedTasks, action: 'delete-completed' as const }] : []),
     ];
 
-    const sortedProjects = [...projects].sort((a, b) => {
-        const aCount = tasks.filter((task) => task.projectID === a.recordID).length;
-        const bCount = tasks.filter((task) => task.projectID === b.recordID).length;
-        return bCount - aCount;
-    });
+    const sortedProjects = [...projects].sort((a, b) => (projectCounts.get(b.recordID) ?? 0) - (projectCounts.get(a.recordID) ?? 0));
 
     const hasFilters = searchQuery.trim().length > 0 || selectedProjectIDs.size > 0;
     const placeholderColor = theme.onSurfaceVariant;
@@ -214,38 +248,14 @@ export function TasksListScreen() {
             if (!reopened) setActionError(useTaskStore.getState().error ?? 'Unable to update task.');
             return;
         }
-        const { success, spawnedTask } = await completeTask(task.recordID);
+        const { success, spawnedTask, spawnError } = await completeTask(task.recordID);
         if (!success) {
             setActionError(useTaskStore.getState().error ?? 'Unable to update task.');
+        } else if (spawnError) {
+            setActionError(spawnError);
         } else if (spawnedTask) {
             setActionNotice(recurringSpawnConfirmation(spawnedTask.dueDate));
         }
-    };
-
-    // Small outlined chip used for due-date / recurring / project metadata,
-    // mirroring the web task list's secondary-row chips.
-    const MetaChip = ({ label, tone = 'default', icon }: { label: string; tone?: 'default' | 'error' | 'warning' | 'secondary'; icon?: keyof typeof MaterialCommunityIcons.glyphMap }) => {
-        // The design system has no dedicated "warning" token; the amber `primary`
-        // is the closest analog to the web app's warning color.
-        const toneClasses = {
-            default: 'border-outline-variant dark:border-outline-variant-dark',
-            error: 'border-error dark:border-error-dark',
-            warning: 'border-primary dark:border-primary',
-            secondary: 'border-secondary dark:border-secondary',
-        }[tone];
-        const toneText = {
-            default: 'text-on-surface-variant dark:text-on-surface-variant-dark',
-            error: 'text-error dark:text-error-dark',
-            warning: 'text-primary dark:text-primary',
-            secondary: 'text-secondary dark:text-secondary',
-        }[tone];
-        const iconColor = { default: theme.onSurfaceVariant, error: theme.error, warning: theme.primary, secondary: theme.secondary }[tone];
-        return (
-            <View className={`flex-row items-center self-start rounded-full border px-2 py-0.5 ${toneClasses}`}>
-                {icon ? <MaterialCommunityIcons name={icon} size={12} color={iconColor} style={{ marginRight: 3 }} /> : null}
-                <NativeText numberOfLines={1} className={`text-xs font-medium ${toneText}`}>{label}</NativeText>
-            </View>
-        );
     };
 
     const renderTask = (item: Task, showDivider: boolean) => {
@@ -279,13 +289,13 @@ export function TasksListScreen() {
                         <View className="mt-1 flex-row items-center justify-between gap-2">
                             <View className="min-w-0 flex-shrink flex-row flex-wrap items-center gap-1.5">
                                 {item.dueDate != null && (
-                                    <MetaChip label={formatDueDate(item.dueDate)} tone={isOverdue ? 'error' : 'default'} icon="calendar-outline" />
+                                    <MetaChip label={formatDueDate(item.dueDate)} tone={isOverdue ? 'error' : 'default'} icon="calendar-outline" theme={theme} />
                                 )}
-                                {item.isRecurring && <MetaChip label="Recurring" tone="secondary" icon="repeat" />}
+                                {item.isRecurring && <MetaChip label="Recurring" tone="secondary" icon="repeat" theme={theme} />}
                             </View>
                             {projectName && (
                                 <View className="min-w-0 flex-shrink">
-                                    <MetaChip label={projectName} />
+                                    <MetaChip label={projectName} theme={theme} />
                                 </View>
                             )}
                         </View>
@@ -365,7 +375,7 @@ export function TasksListScreen() {
                                 selected={selectedProjectIDs.has(project.recordID)}
                                 onPress={() => toggleProjectFilter(project.recordID)}
                             >
-                                {project.name} ({tasks.filter((task) => task.projectID === project.recordID).length})
+                                {project.name} ({projectCounts.get(project.recordID) ?? 0})
                             </Pill>
                         ))}
                     </ScrollView>
