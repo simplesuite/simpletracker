@@ -7,6 +7,7 @@ import {
     lookupUserByID,
     searchUsers,
     useNoteStore,
+    useOfflineStore,
 } from '@simpletracker/core';
 import type { NoteShared } from '@simpletracker/core';
 import { useAuthStore } from '../store/authStore';
@@ -27,7 +28,8 @@ export function ShareNoteDialog({ visible, noteId, onClose }: ShareNoteDialogPro
     const userId = useAuthStore((s) => s.userId);
     const shareNote = useNoteStore((s) => s.shareNote);
     const unshareNote = useNoteStore((s) => s.unshareNote);
-    const getSharesForNote = useNoteStore((s) => s.getSharesForNote);
+    const loadSharesForNote = useNoteStore((s) => s.loadSharesForNote);
+    const isOnline = useOfflineStore((s) => s.isOnline);
     const [query, setQuery] = useState('');
     const [results, setResults] = useState<ShareUser[]>([]);
     const [recentUsers, setRecentUsers] = useState<ShareUser[]>([]);
@@ -37,13 +39,22 @@ export function ShareNoteDialog({ visible, noteId, onClose }: ShareNoteDialogPro
     const [loading, setLoading] = useState(false);
     const [searchLoading, setSearchLoading] = useState(false);
     const [sharesLoading, setSharesLoading] = useState(false);
+    const [sharesFailed, setSharesFailed] = useState(false);
     const searchRequestRef = useRef(0);
+    const sharesRequestRef = useRef(0);
 
     const loadShares = async () => {
         if (!noteId) return;
+        const requestID = ++sharesRequestRef.current;
         setSharesLoading(true);
+        setSharesFailed(false);
         try {
-            const records = await getSharesForNote(noteId);
+            const records = await loadSharesForNote(noteId);
+            if (requestID !== sharesRequestRef.current) return;
+            if (records === null) {
+                setSharesFailed(true);
+                return;
+            }
             const enriched = await Promise.all(records.map(async (share) => {
                 const user = await lookupUserByID(share.sharedToID);
                 return {
@@ -53,11 +64,11 @@ export function ShareNoteDialog({ visible, noteId, onClose }: ShareNoteDialogPro
                     email: user?.email || '',
                 };
             }));
-            setShares(enriched);
+            if (requestID === sharesRequestRef.current) setShares(enriched);
         } catch {
-            setError('Unable to load note shares right now.');
+            if (requestID === sharesRequestRef.current) setSharesFailed(true);
         } finally {
-            setSharesLoading(false);
+            if (requestID === sharesRequestRef.current) setSharesLoading(false);
         }
     };
 
@@ -65,6 +76,7 @@ export function ShareNoteDialog({ visible, noteId, onClose }: ShareNoteDialogPro
         if (!visible || !userId) return;
         setError('');
         searchRequestRef.current += 1;
+        setShares([]);
         setSelectedUser(null);
         setQuery('');
         setResults([]);
@@ -83,7 +95,7 @@ export function ShareNoteDialog({ visible, noteId, onClose }: ShareNoteDialogPro
         }
         setSearchLoading(true);
         try {
-            const found = await searchUsers(value, userId);
+            const found = await searchUsers(value, userId, { throwOnError: true });
             if (requestID !== searchRequestRef.current) return;
             const sharedIDs = new Set(shares.map((share) => share.sharedToID));
             setResults(found.filter((user) => !sharedIDs.has(user.recordID)));
@@ -97,6 +109,10 @@ export function ShareNoteDialog({ visible, noteId, onClose }: ShareNoteDialogPro
     const handleShare = async () => {
         if (!noteId || !selectedUser) {
             setError('Select a user to share with.');
+            return;
+        }
+        if (!isOnline) {
+            setError('You are offline. Sharing needs an internet connection.');
             return;
         }
         setLoading(true);
@@ -120,6 +136,10 @@ export function ShareNoteDialog({ visible, noteId, onClose }: ShareNoteDialogPro
 
     const handleUnshare = async (sharedToID: string) => {
         setError('');
+        if (!isOnline) {
+            setError('You are offline. Removing a share needs an internet connection.');
+            return;
+        }
         try {
             const success = await unshareNote(noteId, sharedToID);
             if (success) setShares((current) => current.filter((share) => share.sharedToID !== sharedToID));
@@ -140,11 +160,12 @@ export function ShareNoteDialog({ visible, noteId, onClose }: ShareNoteDialogPro
             actions={(
                 <>
                     <Button variant="text" compact onPress={onClose}>Done</Button>
-                    <Button compact onPress={handleShare} loading={loading} disabled={!selectedUser}>Share</Button>
+                    <Button compact onPress={handleShare} loading={loading} disabled={!selectedUser || !isOnline}>Share</Button>
                 </>
             )}
         >
             <ScrollView className="max-h-96" keyboardShouldPersistTaps="handled">
+                {!isOnline ? <Text variant="bodySmall" className="mb-3" style={{ color: theme.error }}>You are offline. Sharing and share changes need an internet connection; the list below may be out of date.</Text> : null}
                 <TextField
                     label="Find a user"
                     placeholder="Search by name or email"
@@ -185,7 +206,12 @@ export function ShareNoteDialog({ visible, noteId, onClose }: ShareNoteDialogPro
                 ) : null}
                 <View className="mt-4 border-t border-outline-variant pt-3 dark:border-outline-variant-dark">
                     <Text variant="label">Currently shared with</Text>
-                    {sharesLoading ? <Text variant="bodySmall" className="py-3">Loading shares…</Text> : shares.length === 0 ? <Text variant="bodySmall" className="py-3">Not shared with anyone.</Text> : shares.map((share) => (
+                    {sharesLoading ? <Text variant="bodySmall" className="py-3">Loading shares…</Text> : sharesFailed ? (
+                        <View className="py-3">
+                            <Text variant="bodySmall" style={{ color: theme.error }}>{isOnline ? 'Unable to load who this note is shared with. It may be shared.' : 'You are offline, so who this note is shared with cannot be loaded. It may be shared.'}</Text>
+                            <Button variant="text" compact className="mt-1 self-start" onPress={() => { void loadShares(); }}>Retry</Button>
+                        </View>
+                    ) : shares.length === 0 ? <Text variant="bodySmall" className="py-3">Not shared with anyone.</Text> : shares.map((share) => (
                         <View key={share.recordID} className="flex-row items-center border-b border-outline-variant py-2 dark:border-outline-variant-dark">
                             <View className="min-w-0 flex-1">
                                 <Text numberOfLines={1} className="font-semibold">{share.fullName}</Text>

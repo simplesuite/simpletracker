@@ -1,7 +1,16 @@
-import { Linking, StyleSheet, Text, View } from 'react-native';
+import { Alert, Linking, StyleSheet, Text, View } from 'react-native';
 import Markdown from 'react-native-markdown-display';
 import { getUiTheme } from '@simpletracker/ui';
 import { useThemeStore } from '../store/themeStore';
+import { isSafeLink } from '../lib/safeLink';
+
+function openLink(url: string) {
+    if (!isSafeLink(url)) {
+        Alert.alert('Link not opened', 'Only web, email and phone links can be opened from a note.');
+        return;
+    }
+    Linking.openURL(url).catch(() => Alert.alert('Link not opened', 'No app on this device can open that link.'));
+}
 
 interface MarkdownPreviewProps {
     content: string;
@@ -25,7 +34,7 @@ export function MarkdownPreview({ content, emptyText = 'Nothing to preview yet.'
     return (
         <View style={styles.container}>
             <Markdown
-                onLinkPress={(url) => { void Linking.openURL(url); return false; }}
+                onLinkPress={(url) => { openLink(url); return false; }}
                 style={{
                     body: { color: theme.onSurface, fontSize: 16, lineHeight: 24 },
                     paragraph: { marginTop: 0, marginBottom: 12, color: theme.onSurface },

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, RefreshControl, ScrollView, SectionList, Text as NativeText, TextInput, View } from 'react-native';
 import { useBottomTabBarHeight } from '@react-navigation/bottom-tabs';
 import { useNavigation } from '@react-navigation/native';
@@ -26,6 +26,62 @@ function formatUpdatedAt(updatedAt: number) {
     });
 }
 
+type NoteItem = ReturnType<typeof useNoteStore.getState>['notes'][number];
+
+function NoteCard({ item, projectName, isOwn, navigation, theme }: {
+    item: NoteItem;
+    projectName: string | undefined;
+    isOwn: boolean;
+    navigation: Nav;
+    theme: ReturnType<typeof getUiTheme>;
+}) {
+    const isChecklist = item.noteType === 'list';
+    // A string selector: the card re-renders only when its own preview text changes.
+    const checklistPreview = useNoteStore((s) => (s.listItems[item.recordID] ?? []).slice(0, 2).map((entry) => `${entry.isCompleted ? '☑' : '☐'} ${entry.title || '(untitled)'}`).join(' · '));
+    const description = isChecklist ? checklistPreview || 'Checklist' : item.body.trim() || 'No content yet';
+    const cardLabel = [item.title || 'Untitled note', isChecklist ? 'checklist' : 'note', item.pinned ? 'pinned' : '', isOwn ? '' : 'shared with you', projectName ? `project ${projectName}` : '', description].filter(Boolean).join(', ');
+
+    return (
+        <Surface className={`mx-4 mb-3 overflow-hidden ${item.archived ? 'opacity-60' : ''}`}>
+            <Pressable onPress={() => openDetail(navigation, 'NoteDetail', item.recordID)} accessibilityRole="button" accessibilityLabel={cardLabel} className="active:opacity-70">
+                <View className="flex-row items-center px-4 py-3">
+                    <View className={`h-11 w-11 items-center justify-center rounded-2xl ${isChecklist ? 'bg-secondary-container dark:bg-secondary-container-dark' : 'bg-primary-container dark:bg-primary-container-dark'}`}>
+                        <MaterialCommunityIcons
+                            name={isChecklist ? 'format-list-checks' : 'note-text-outline'}
+                            size={22}
+                            color={isChecklist ? theme.secondary : theme.primary}
+                        />
+                    </View>
+                    <View className="min-w-0 flex-1 pl-3">
+                        <View className="flex-row items-center">
+                            <NativeText numberOfLines={1} className="min-w-0 flex-1 text-base font-semibold text-on-surface dark:text-on-surface-dark">
+                                {item.title || '(untitled)'}
+                            </NativeText>
+                            {item.pinned && <MaterialCommunityIcons name="pin" size={15} color={theme.primary} accessibilityLabel="Pinned" />}
+                            {!isOwn && <MaterialCommunityIcons name="account-multiple-outline" size={15} color={theme.secondary} accessibilityLabel="Shared with you" />}
+                        </View>
+                        <NativeText numberOfLines={1} className="mt-1 text-sm text-on-surface-variant dark:text-on-surface-variant-dark">
+                            {description}
+                        </NativeText>
+                        <View className="mt-2 flex-row items-center justify-between gap-2">
+                            <NativeText className="min-w-0 flex-1 text-xs text-on-surface-variant dark:text-on-surface-variant-dark">
+                                Updated {formatUpdatedAt(item.updatedAt)}
+                            </NativeText>
+                            {projectName && (
+                                <View className="min-w-0 flex-shrink rounded-full border border-outline-variant px-2 py-0.5 dark:border-outline-variant-dark">
+                                    <NativeText numberOfLines={1} className="text-xs font-medium text-on-surface-variant dark:text-on-surface-variant-dark">
+                                        {projectName}
+                                    </NativeText>
+                                </View>
+                            )}
+                        </View>
+                    </View>
+                </View>
+            </Pressable>
+        </Surface>
+    );
+}
+
 export function NotesListScreen() {
     const tabBarHeight = useBottomTabBarHeight();
     const navigation = useNavigation<Nav>();
@@ -35,7 +91,6 @@ export function NotesListScreen() {
     const userId = useAuthStore((s) => s.userId);
     const createNote = useNoteStore((s) => s.createNote);
     const projects = useProjectStore((s) => s.projects);
-    const listItems = useNoteStore((s) => s.listItems);
     const { effectiveTheme } = useThemeStore();
     const theme = getUiTheme(effectiveTheme);
     const { setColorScheme } = useColorScheme();
@@ -59,17 +114,41 @@ export function NotesListScreen() {
         }
     };
 
+    const projectNames = useMemo(() => new Map(projects.map((project) => [project.recordID, project.name])), [projects]);
+    const query = searchQuery.trim().toLowerCase();
+    // IDs of checklist notes whose item text matches the search, as a string so the screen
+    // re-renders only when that set changes, not on every checklist edit.
+    const checklistMatchKey = useNoteStore((s) => {
+        if (!query) return '';
+        const ids: string[] = [];
+        for (const [noteID, entries] of Object.entries(s.listItems)) {
+            if (entries.some((entry) => entry.title.toLowerCase().includes(query))) ids.push(noteID);
+        }
+        return ids.sort().join('|');
+    });
+    const checklistMatches = useMemo(() => new Set(checklistMatchKey ? checklistMatchKey.split('|') : []), [checklistMatchKey]);
+
+    const addingRef = useRef(false);
     const onAdd = async () => {
-        const note = await createNote();
-        if (note) openDetail(navigation, 'NoteDetail', note.recordID);
+        if (addingRef.current) return;
+        addingRef.current = true;
+        try {
+            const note = await createNote();
+            if (note) openDetail(navigation, 'NoteDetail', note.recordID);
+        } finally {
+            addingRef.current = false;
+        }
     };
 
-    const activeNotes = Array.from(new Map([...notes, ...sharedNotes].map((note) => [note.recordID, note])).values())
-        .sort((a, b) => (a.pinned === b.pinned ? b.updatedAt - a.updatedAt : a.pinned ? -1 : 1));
+    const activeNotes = useMemo(
+        () => Array.from(new Map([...notes, ...sharedNotes].map((note) => [note.recordID, note])).values())
+            .sort((a, b) => (a.pinned === b.pinned ? b.updatedAt - a.updatedAt : a.pinned ? -1 : 1)),
+        [notes, sharedNotes],
+    );
 
     const matchesFilters = (note: (typeof activeNotes)[number]) => {
-        const query = searchQuery.trim().toLowerCase();
-        const matchesSearch = !query || note.title.toLowerCase().includes(query) || note.body.toLowerCase().includes(query);
+        const matchesSearch = !query || note.title.toLowerCase().includes(query) || note.body.toLowerCase().includes(query)
+            || checklistMatches.has(note.recordID);
         const matchesProject = selectedProjectIDs.size === 0 || (
             typeof note.projectID === 'string' && selectedProjectIDs.has(note.projectID)
         );
@@ -79,11 +158,15 @@ export function NotesListScreen() {
     const filteredNotes = activeNotes.filter(matchesFilters);
     const filteredArchivedNotes = archivedNotes.filter(matchesFilters);
 
-    const sortedProjects = [...projects].sort((a, b) => {
-        const aCount = activeNotes.filter((note) => note.projectID === a.recordID).length;
-        const bCount = activeNotes.filter((note) => note.projectID === b.recordID).length;
-        return bCount - aCount;
-    });
+    const projectCounts = useMemo(() => {
+        const counts = new Map<string, number>();
+        for (const note of activeNotes) if (note.projectID) counts.set(note.projectID, (counts.get(note.projectID) ?? 0) + 1);
+        return counts;
+    }, [activeNotes]);
+    const sortedProjects = useMemo(
+        () => [...projects].sort((a, b) => (projectCounts.get(b.recordID) ?? 0) - (projectCounts.get(a.recordID) ?? 0)),
+        [projects, projectCounts],
+    );
 
     const sections: NoteSection[] = [
         ...(filteredNotes.length > 0 ? [{ title: 'Recent', data: filteredNotes }] : []),
@@ -108,6 +191,7 @@ export function NotesListScreen() {
         <View className="flex-1 bg-background dark:bg-background-dark">
             <SectionList
                 style={{ flex: 1 }}
+                keyboardShouldPersistTaps="handled"
                 sections={sections}
                 keyExtractor={(item) => item.recordID}
                 ListHeaderComponent={(
@@ -135,7 +219,7 @@ export function NotesListScreen() {
                             </View>
                         </View>
                         {sortedProjects.length > 0 && (
-                            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8, paddingHorizontal: 16, paddingBottom: 11 }}>
+                            <ScrollView horizontal keyboardShouldPersistTaps="handled" showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8, paddingHorizontal: 16, paddingBottom: 11 }}>
                                 <Pill selected={selectedProjectIDs.size === 0} onPress={() => setSelectedProjectIDs(new Set())}>
                                     All notes
                                 </Pill>
@@ -145,7 +229,7 @@ export function NotesListScreen() {
                                         selected={selectedProjectIDs.has(project.recordID)}
                                         onPress={() => toggleProjectFilter(project.recordID)}
                                     >
-                                        {project.name} ({activeNotes.filter((note) => note.projectID === project.recordID).length})
+                                        {project.name} ({projectCounts.get(project.recordID) ?? 0})
                                     </Pill>
                                 ))}
                             </ScrollView>
@@ -174,54 +258,7 @@ export function NotesListScreen() {
                         </NativeText>
                     </View>
                 )}
-                renderItem={({ item }) => {
-                    const projectName = item.projectID
-                        ? projects.find((project) => project.recordID === item.projectID)?.name
-                        : undefined;
-                    const isChecklist = item.noteType === 'list';
-                    const checklistPreview = (listItems[item.recordID] ?? []).slice(0, 2).map((listItem) => `${listItem.isCompleted ? '☑' : '☐'} ${listItem.title || '(untitled)'}`).join(' · ');
-                    const description = isChecklist ? checklistPreview || 'Checklist' : item.body.trim() || 'No content yet';
-
-                    return (
-                        <Surface className={`mx-4 mb-3 overflow-hidden ${item.archived ? 'opacity-60' : ''}`}>
-                            <Pressable onPress={() => openDetail(navigation, 'NoteDetail', item.recordID)} className="active:opacity-70">
-                                <View className="flex-row items-center px-4 py-3">
-                                    <View className={`h-11 w-11 items-center justify-center rounded-2xl ${isChecklist ? 'bg-secondary-container dark:bg-secondary-container-dark' : 'bg-primary-container dark:bg-primary-container-dark'}`}>
-                                        <MaterialCommunityIcons
-                                            name={isChecklist ? 'format-list-checks' : 'note-text-outline'}
-                                            size={22}
-                                            color={isChecklist ? theme.secondary : theme.primary}
-                                        />
-                                    </View>
-                                    <View className="min-w-0 flex-1 pl-3">
-                                        <View className="flex-row items-center">
-                                            <NativeText numberOfLines={1} className="min-w-0 flex-1 text-base font-semibold text-on-surface dark:text-on-surface-dark">
-                                                {item.title || '(untitled)'}
-                                            </NativeText>
-                                            {item.pinned && <MaterialCommunityIcons name="pin" size={15} color={theme.primary} />}
-                                            {item.creatorID !== userId && <MaterialCommunityIcons name="account-multiple-outline" size={15} color={theme.secondary} />}
-                                        </View>
-                                        <NativeText numberOfLines={1} className="mt-1 text-sm text-on-surface-variant dark:text-on-surface-variant-dark">
-                                            {description}
-                                        </NativeText>
-                                        <View className="mt-2 flex-row items-center justify-between gap-2">
-                                            <NativeText className="min-w-0 flex-1 text-xs text-on-surface-variant dark:text-on-surface-variant-dark">
-                                                Updated {formatUpdatedAt(item.updatedAt)}
-                                            </NativeText>
-                                            {projectName && (
-                                                <View className="min-w-0 flex-shrink rounded-full border border-outline-variant px-2 py-0.5 dark:border-outline-variant-dark">
-                                                    <NativeText numberOfLines={1} className="text-xs font-medium text-on-surface-variant dark:text-on-surface-variant-dark">
-                                                        {projectName}
-                                                    </NativeText>
-                                                </View>
-                                            )}
-                                        </View>
-                                    </View>
-                                </View>
-                            </Pressable>
-                        </Surface>
-                    );
-                }}
+                renderItem={({ item }) => <NoteCard item={item} projectName={item.projectID ? projectNames.get(item.projectID) : undefined} isOwn={item.creatorID === userId} navigation={navigation} theme={theme} />}
             />
 
             <Pressable
