@@ -1,6 +1,16 @@
 import { defineConfig } from 'vitest/config';
 import react from '@vitejs/plugin-react';
 import { VitePWA } from 'vite-plugin-pwa';
+import { createRequire } from 'node:module';
+import path from 'node:path';
+
+// Tests only. The hoisted install nests a second react copy under react-dom,
+// and Node loads react-dom with it. Point react imports in tests at that copy so
+// hook tests share one React instance with the renderer.
+const req = createRequire(import.meta.url);
+const testReactDir = path.dirname(
+    req.resolve('react/package.json', { paths: [path.dirname(req.resolve('react-dom'))] }),
+);
 
 export default defineConfig({
     resolve: {
@@ -78,5 +88,6 @@ export default defineConfig({
         globals: true,
         environment: 'happy-dom',
         setupFiles: './src/test/setup.ts',
+        alias: [{ find: /^react(\/.*)?$/, replacement: `${testReactDir}$1` }],
     },
 });

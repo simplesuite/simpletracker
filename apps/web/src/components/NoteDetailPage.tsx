@@ -58,64 +58,8 @@ import ListItemAvatar from '@mui/material/ListItemAvatar';
 import ListItemButton from '@mui/material/ListItemButton';
 import InputAdornment from '@mui/material/InputAdornment';
 import SearchIcon from '@mui/icons-material/Search';
+import { DraftTextField } from './DraftTextField';
 import type { Note, NoteShared, NoteListItem, ProjectShared } from '@simpletracker/core';
-
-/** Inline editable text field that only persists on blur (not on every keystroke). */
-function ListItemTextField({ value, onSave, onEnter, autoFocus }: { value: string; onSave: (newValue: string) => void; onEnter?: () => void; autoFocus?: boolean }) {
-    const [localValue, setLocalValue] = useState(value);
-    const localRef = useRef(localValue);
-    localRef.current = localValue;
-
-    // Sync incoming prop changes (e.g. from toggling completion status)
-    useEffect(() => {
-        setLocalValue(value);
-    }, [value]);
-
-    // Save on unmount if changed
-    useEffect(() => {
-        return () => {
-            if (localRef.current !== value) {
-                onSave(localRef.current);
-            }
-        };
-    }, [value]);
-
-    return (
-        <TextField
-            variant="standard"
-            fullWidth
-            multiline
-            inputRef={(el) => {
-                if (el && autoFocus) {
-                    el.focus();
-                }
-            }}
-            value={localValue}
-            onChange={(e) => {
-                if (e.target.value.length <= 255) {
-                    setLocalValue(e.target.value);
-                }
-            }}
-            onBlur={() => {
-                if (localValue !== value) {
-                    onSave(localValue);
-                }
-            }}
-            onKeyDown={(e) => {
-                if (e.key === 'Enter' && !e.shiftKey && onEnter) {
-                    e.preventDefault();
-                    // Persist the current value before creating the next item so edits aren't lost
-                    if (localRef.current !== value) {
-                        onSave(localRef.current);
-                    }
-                    onEnter();
-                }
-            }}
-            slotProps={{ htmlInput: { maxLength: 255 } }}
-            sx={{ '& .MuiInput-input': { py: 0.5 } }}
-        />
-    );
-}
 
 interface NoteDetailPageProps {
     /** When provided, use this id instead of the route param (when hosted by another view). */
@@ -242,13 +186,7 @@ export default function NoteDetailPage({ id: idProp, onBack, backLabel = 'Back t
     // Newly added item that should receive focus
     const [focusedItemId, setFocusedItemId] = useState<string | null>(null);
 
-    // Clear focused item after it receives focus
-    useEffect(() => {
-        if (focusedItemId) {
-            const timer = setTimeout(() => setFocusedItemId(null), 100);
-            return () => clearTimeout(timer);
-        }
-    }, [focusedItemId]);
+    // The request is consumed when the new row takes focus (see onFocusChange below).
 
     // Debounce timer ref
     const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -1003,11 +941,15 @@ export default function NoteDetailPage({ id: idProp, onBack, backLabel = 'Back t
                                                 size="small"
                                             />
                                         </ListItemIcon>
-                                        <ListItemTextField
+                                        <DraftTextField
                                             value={item.title}
-                                            onSave={(newTitle) => handleListItemTitleSave(item.recordID, newTitle)}
+                                            sx={{ '& .MuiInput-input': { py: 0.5 } }}
+                                            onCommit={(newTitle) => handleListItemTitleSave(item.recordID, newTitle)}
                                             onEnter={handleAddListItem}
                                             autoFocus={focusedItemId === item.recordID}
+                                            onFocusChange={(focused) => {
+                                                if (focused) setFocusedItemId((cur) => (cur === item.recordID ? null : cur));
+                                            }}
                                         />
                                     </ListItem>
                                 ))}
