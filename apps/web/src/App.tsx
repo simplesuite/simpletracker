@@ -196,7 +196,7 @@ export default function App() {
         }}>
           <Box sx={{ zIndex: (theme) => theme.zIndex.drawer + 1 }}>{!hideToolbar && <AppToolbar />}</Box>
           <Box component="main"
-            sx={{ width: '100%', p: 2, mb: isDetailPage ? 0 : 11, height: '100%', paddingTop: 'calc(16px + env(safe-area-inset-top, 0px))' }}>
+            sx={{ width: '100%', p: 2, mb: isDetailPage ? 0 : 11, height: '100%', paddingTop: 'calc(16px + env(safe-area-inset-top, 0px))', paddingBottom: isDetailPage ? 'calc(16px + 40dvh)' : 'calc(16px + 30dvh)' }}>
             {!hideToolbar && <Toolbar />}<Outlet />
           </Box>
           {!isDetailPage && <FloatingTabBar />}
