@@ -16,7 +16,7 @@
   "dependencies": {
     "@legendapp/state": "^3.0.0-beta.48",
     "dayjs": "^1.11.23",
-    "uuid": "^13.0.0",
+    "uuid": "^14.0.3",
     "zustand": "^5.1.0"
   },
   "peerDependencies": {
