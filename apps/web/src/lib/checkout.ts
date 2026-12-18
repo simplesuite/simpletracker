@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { supabase, SUPABASE_URL } from "./supabase";
+import { validateStripeUrl, STRIPE_CHECKOUT_HOST, STRIPE_PORTAL_HOST } from "./stripeUrl";
 
 // --- Self-hosted detection ---
 
@@ -87,11 +88,7 @@ export async function redirectToCheckout(): Promise<void> {
         throw new Error(error.message || "Failed to create checkout session");
     }
 
-    if (!data?.url) {
-        throw new Error("No checkout URL returned from server");
-    }
-
-    window.location.href = data.url;
+    window.location.assign(validateStripeUrl(data?.url, STRIPE_CHECKOUT_HOST));
 }
 
 /**
@@ -113,9 +110,5 @@ export async function redirectToBillingPortal(): Promise<void> {
         throw new Error(error.message || "Failed to create billing portal session");
     }
 
-    if (!data?.url) {
-        throw new Error("No billing portal URL returned from server");
-    }
-
-    window.location.href = data.url;
+    window.location.assign(validateStripeUrl(data?.url, STRIPE_PORTAL_HOST));
 }
