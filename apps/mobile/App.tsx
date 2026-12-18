@@ -23,7 +23,7 @@ import { cancelLocalTaskNotifications, subscribeToTaskNotificationResponses, syn
 const navigationRef = createNavigationContainerRef<RootStackParamList>();
 
 export default function App() {
-    const { effectiveTheme } = useThemeStore();
+    const { effectiveTheme, hydrated: themeHydrated } = useThemeStore();
     const { setColorScheme } = useColorScheme();
     const theme = getUiTheme(effectiveTheme);
 
@@ -224,6 +224,9 @@ export default function App() {
         });
         return () => subscription.remove();
     }, [isAuthenticated]);
+
+    // Wait for the saved theme so the first frame uses the right colors.
+    if (!themeHydrated) return null;
 
     if (!ready) {
         return (

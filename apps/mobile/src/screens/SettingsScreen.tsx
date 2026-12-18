@@ -187,6 +187,13 @@ export function SettingsScreen() {
         }
     };
 
+    const closePasswordDialog = () => {
+        setPasswordDialogOpen(false);
+        setNewPassword('');
+        setConfirmPassword('');
+        setPasswordError('');
+    };
+
     const handleChangePassword = async () => {
         if (newPassword.length < 8) return setPasswordError('Password must be at least 8 characters.');
         if (newPassword !== confirmPassword) return setPasswordError('Passwords do not match.');
@@ -195,9 +202,7 @@ export function SettingsScreen() {
         const { error } = await supabase.auth.updateUser({ password: newPassword });
         setSavingPassword(false);
         if (error) return setPasswordError(error.message);
-        setNewPassword('');
-        setConfirmPassword('');
-        setPasswordDialogOpen(false);
+        closePasswordDialog();
         setStatusMessage('Password updated.');
     };
 
@@ -395,7 +400,7 @@ export function SettingsScreen() {
                 <Divider className="mt-2" /><Text variant="bodySmall" className="mb-2 text-center">Theme preferences are saved on this device.</Text>
             </ScrollView>
 
-            <Dialog visible={passwordDialogOpen} onDismiss={() => setPasswordDialogOpen(false)} title="Change password" actions={<><Button variant="text" compact onPress={() => setPasswordDialogOpen(false)}>Cancel</Button><Button compact loading={savingPassword} onPress={handleChangePassword}>Update</Button></>}>
+            <Dialog visible={passwordDialogOpen} onDismiss={closePasswordDialog} title="Change password" actions={<><Button variant="text" compact onPress={closePasswordDialog}>Cancel</Button><Button compact loading={savingPassword} onPress={handleChangePassword}>Update</Button></>}>
                 <TextField label="New password" placeholder="At least 8 characters" value={newPassword} onChangeText={setNewPassword} secureTextEntry autoCapitalize="none" className="mb-3" error={!!passwordError} />
                 <TextField label="Confirm new password" placeholder="Enter it again" value={confirmPassword} onChangeText={setConfirmPassword} secureTextEntry autoCapitalize="none" error={!!passwordError} helperText={passwordError || 'You will stay signed in on this device.'} />
             </Dialog>
