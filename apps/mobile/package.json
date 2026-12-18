@@ -1,6 +1,6 @@
 {
   "name": "@simpletracker/mobile",
-  "version": "v1.2.2",
+  "version": "v1.2.3",
   "private": true,
   "main": "index.ts",
   "scripts": {
@@ -14,7 +14,7 @@
     "@expo/ui": "~57.0.17",
     "@expo/vector-icons": "^15.1.1",
     "@legendapp/state": "^3.0.0-beta.48",
-    "@react-native-async-storage/async-storage": "3.2.0",
+    "@react-native-async-storage/async-storage": "2.2.0",
     "@react-native-community/netinfo": "12.0.1",
     "@react-navigation/bottom-tabs": "^7.2.0",
     "@react-navigation/native": "^7.0.14",

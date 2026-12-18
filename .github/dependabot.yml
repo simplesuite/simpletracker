@@ -20,11 +20,19 @@ updates:
       - dependency-name: "@expo/*"
       - dependency-name: "react-native"
       - dependency-name: "react-native-*"
+      # Scoped native modules don't match "react-native-*". The 3.x bump of
+      # async-storage (#84) removed the API Legend-State's persistence plugin
+      # calls, which broke every create in the mobile app.
+      - dependency-name: "@react-native/*"
+      - dependency-name: "@react-native-*/*"
       - dependency-name: "react"
       - dependency-name: "react-dom"
       - dependency-name: "nativewind"
       - dependency-name: "@react-navigation/*"
 
+      # Legend-State is a 3.0 beta, and core/src/legend relies on its internals
+      # as verified against a specific beta. Upgrade it by hand and test sync.
+      - dependency-name: "@legendapp/state"
       # Tailwind 4 is incompatible with nativewind 4, which needs Tailwind 3.
       - dependency-name: "tailwindcss"
         update-types: ["version-update:semver-major"]
