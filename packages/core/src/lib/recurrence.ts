@@ -59,10 +59,18 @@ export function calculateNextDueDate(
     originalDueDate: number | null,
     completedAt: number,
     interval: number,
-    unit: 'minutes' | 'hours' | 'days' | 'weeks' | 'months'
+    unit: 'minutes' | 'hours' | 'days' | 'weeks' | 'months',
+    anchorDay?: number
 ): number {
+    // Month steps are always taken from the original day-of-month, so a clamped
+    // month (Jan 31 -> Feb 28) returns to the 31st the month after (Mar 31).
+    const step = (from: number, n: number): number => {
+        const d = dayjs(from).add(n, unit);
+        if (unit !== 'months' || !anchorDay) return d.valueOf();
+        return d.date(Math.min(anchorDay, d.daysInMonth())).valueOf();
+    };
     if (anchor === 'due_date' && originalDueDate !== null) {
-        const first = dayjs(originalDueDate).add(interval, unit).valueOf();
+        const first = step(originalDueDate, interval);
         if (first > completedAt) return first;
 
         // Completed late: skip ahead so the next occurrence is in the future,
@@ -74,7 +82,7 @@ export function calculateNextDueDate(
         }
 
         for (let n = 2; n <= MAX_SKIP_ITERATIONS; n++) {
-            const candidate = dayjs(originalDueDate).add(interval * n, unit).valueOf();
+            const candidate = step(originalDueDate, interval * n);
             if (candidate > completedAt) return candidate;
         }
         // Safety cap reached (a tiny interval and a very old due date): restart
@@ -84,6 +92,29 @@ export function calculateNextDueDate(
 
     // anchor is "completed_date", or anchor is "due_date" but dueDate is null (fallback)
     return dayjs(completedAt).add(interval, unit).valueOf();
+}
+
+/**
+ * Original day-of-month of a monthly series, recovered from the chain of
+ * previous occurrences (no schema field stores it). `ancestors` is the due
+ * dates of earlier occurrences, nearest first. An ancestor only counts while the
+ * step to the next one is consistent with clamping (same anchor day, shortened
+ * by a short month); a user-edited date ends the walk.
+ * shortcut: an occurrence whose ancestors were deleted falls back to its own day.
+ */
+export function monthlyAnchorDay(dueDate: number | null, ancestors: (number | null)[]): number | undefined {
+    if (dueDate == null) return undefined;
+    let anchor = dayjs(dueDate).date();
+    let current = dueDate;
+    for (const a of ancestors) {
+        if (a == null) break;
+        const d = dayjs(a).date();
+        const cur = dayjs(current);
+        if (cur.date() !== Math.min(Math.max(anchor, d), cur.daysInMonth())) break;
+        anchor = Math.max(anchor, d);
+        current = a;
+    }
+    return anchor;
 }
 
 const MINUTE_MS = 60 * 1000;
@@ -106,7 +137,8 @@ export const MAX_SKIP_ITERATIONS = 1000;
  */
 export function spawnRecurringTask(
     completedTask: Task,
-    subtasks: Subtask[]
+    subtasks: Subtask[],
+    anchorDay?: number
 ): {
     task: Omit<Task, 'createdAt' | 'updatedAt'>;
     subtasks: Omit<Subtask, 'createdAt' | 'updatedAt'>[];
@@ -116,7 +148,8 @@ export function spawnRecurringTask(
         completedTask.dueDate,
         completedTask.completedAt!,
         completedTask.recurrenceInterval!,
-        completedTask.recurrenceUnit!
+        completedTask.recurrenceUnit!,
+        anchorDay
     );
 
     const childRecordID = recurringChildRecordID(completedTask.recordID);

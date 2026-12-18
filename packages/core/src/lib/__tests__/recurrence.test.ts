@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import dayjs from 'dayjs';
 import {
     calculateNextDueDate,
+    monthlyAnchorDay,
     spawnRecurringTask,
     recurringChildRecordID,
     recurringChildSubtaskRecordID,
@@ -273,5 +274,22 @@ describe('calculateNextDueDate with fixed dates', () => {
         expect(MAX_SKIP_ITERATIONS).toBe(1000);
         expect(next).toBeGreaterThan(completed);
         expect(parts(next)).toEqual([2026, 3, 2, 9, 0]);
+    });
+});
+
+describe('month-end recurrence', () => {
+    const d = (iso: string) => dayjs(iso).valueOf();
+    it('returns to the 31st after a clamped month', () => {
+        const feb = calculateNextDueDate('due_date', d('2025-01-31T09:00:00'), d('2025-01-31T10:00:00'), 1, 'months', 31);
+        expect(dayjs(feb).format('YYYY-MM-DD')).toBe('2025-02-28');
+        const mar = calculateNextDueDate('due_date', feb, feb, 1, 'months', 31);
+        expect(dayjs(mar).format('YYYY-MM-DD')).toBe('2025-03-31');
+    });
+    it('recovers the anchor day from earlier occurrences', () => {
+        expect(monthlyAnchorDay(d('2025-02-28T09:00:00'), [d('2025-01-31T09:00:00')])).toBe(31);
+        expect(monthlyAnchorDay(d('2025-03-31T09:00:00'), [d('2025-02-28T09:00:00'), d('2025-01-31T09:00:00')])).toBe(31);
+    });
+    it('ignores ancestors after the user moved the date', () => {
+        expect(monthlyAnchorDay(d('2025-02-15T09:00:00'), [d('2025-01-31T09:00:00')])).toBe(15);
     });
 });
