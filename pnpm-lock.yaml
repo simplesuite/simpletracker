@@ -47,8 +47,8 @@ importers:
         specifier: ^15.1.1
         version: 15.1.1(expo-font@57.0.3(expo@57.0.21)(react-native@0.86.3(@babel/core@7.29.7)(@react-native/metro-config@0.87.1(@babel/core@7.29.7))(@types/react@19.2.17)(react@19.2.3))(react@19.2.3))(react-native@0.86.3(@babel/core@7.29.7)(@react-native/metro-config@0.87.1(@babel/core@7.29.7))(@types/react@19.2.17)(react@19.2.3))(react@19.2.3)
       '@legendapp/state':
-        specifier: ^3.0.0-beta.48
-        version: 3.0.0-beta.48(react@19.2.3)
+        specifier: ^3.0.0-next.1
+        version: 3.0.0-next.1(@supabase/supabase-js@2.120.1)(react@19.2.3)
       '@react-native-async-storage/async-storage':
         specifier: 3.2.0
         version: 3.2.0(react-native@0.86.3(@babel/core@7.29.7)(@react-native/metro-config@0.87.1(@babel/core@7.29.7))(@types/react@19.2.17)(react@19.2.3))(react@19.2.3)
@@ -180,8 +180,8 @@ importers:
         specifier: ^5.3.1
         version: 5.3.1
       '@legendapp/state':
-        specifier: ^3.0.0-beta.48
-        version: 3.0.0-beta.48(react@19.3.1)
+        specifier: ^3.0.0-next.1
+        version: 3.0.0-next.1(@supabase/supabase-js@2.120.1)(react@19.3.1)
       '@lezer/highlight':
         specifier: ^1.2.5
         version: 1.2.5
@@ -295,8 +295,8 @@ importers:
   packages/core:
     dependencies:
       '@legendapp/state':
-        specifier: ^3.0.0-beta.48
-        version: 3.0.0-beta.48(react@19.3.1)
+        specifier: ^3.0.0-next.1
+        version: 3.0.0-next.1(@supabase/supabase-js@2.120.1)(react@19.3.1)
       dayjs:
         specifier: ^1.11.23
         version: 1.11.23
@@ -1366,12 +1366,18 @@ packages:
   '@jridgewell/trace-mapping@0.3.31':
     resolution: {integrity: sha512-zzNR+SdQSDJzc8joaeP8QQoCQr8NuYx2dIIytl1QeBEZHJ9uW6hebsrYgbz8hJwUQao3TWCMtmfV8Nu1twOLAw==}
 
-  '@legendapp/state@3.0.0-beta.48':
-    resolution: {integrity: sha512-aa7vpUSoBHnXQhYf2x/10C0w1EiesegRhR7LuxnIcEPyZzZyuSF2mevf1jphlh0zzqwIJm9QxnsayDNn8/kwcA==}
+  '@legendapp/state@3.0.0-next.1':
+    resolution: {integrity: sha512-rP31c7Q9/7pMHCcSkkXac2Sjni198fjFmWui5YYjFehO4LY4eLzxWh6mcreBq9uzo5xIbG793XsaaA1UTxjpeA==}
     peerDependencies:
-      expo-sqlite: ^15.0.0
+      '@supabase/supabase-js': ^2.56.0
+      expo-sqlite: ^15.0.0 || ^16.0.0 || >=55.0.0
+      react: '>=16.8'
     peerDependenciesMeta:
+      '@supabase/supabase-js':
+        optional: true
       expo-sqlite:
+        optional: true
+      react:
         optional: true
 
   '@lezer/common@1.5.7':
@@ -7217,17 +7223,19 @@ snapshots:
       '@jridgewell/resolve-uri': 3.1.2
       '@jridgewell/sourcemap-codec': 1.6.0
 
-  '@legendapp/state@3.0.0-beta.48(react@19.2.3)':
+  '@legendapp/state@3.0.0-next.1(@supabase/supabase-js@2.120.1)(react@19.2.3)':
     dependencies:
-      use-sync-external-store: 1.6.0(react@19.2.3)
-    transitivePeerDependencies:
-      - react
+      use-sync-external-store: 1.7.0(react@19.2.3)
+    optionalDependencies:
+      '@supabase/supabase-js': 2.120.1
+      react: 19.2.3
 
-  '@legendapp/state@3.0.0-beta.48(react@19.3.1)':
+  '@legendapp/state@3.0.0-next.1(@supabase/supabase-js@2.120.1)(react@19.3.1)':
     dependencies:
-      use-sync-external-store: 1.6.0(react@19.3.1)
-    transitivePeerDependencies:
-      - react
+      use-sync-external-store: 1.7.0(react@19.3.1)
+    optionalDependencies:
+      '@supabase/supabase-js': 2.120.1
+      react: 19.3.1
 
   '@lezer/common@1.5.7': {}
 
@@ -11541,14 +11549,9 @@ snapshots:
     dependencies:
       react: 19.2.3
 
-  use-sync-external-store@1.6.0(react@19.3.1):
-    dependencies:
-      react: 19.3.1
-
   use-sync-external-store@1.7.0(react@19.2.3):
     dependencies:
       react: 19.2.3
-    optional: true
 
   use-sync-external-store@1.7.0(react@19.3.1):
     dependencies:

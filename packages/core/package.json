@@ -14,7 +14,7 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@legendapp/state": "^3.0.0-beta.48",
+    "@legendapp/state": "^3.0.0-next.1",
     "dayjs": "^1.11.23",
     "uuid": "^14.0.3",
     "zustand": "^5.1.0"
