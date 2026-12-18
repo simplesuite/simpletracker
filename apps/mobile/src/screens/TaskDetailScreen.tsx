@@ -130,6 +130,9 @@ export function TaskDetailScreen() {
     // Snapshot of the task as loaded / last saved. Only fields that differ from it
     // are written, so edits made on other devices to other fields survive.
     const baselineRef = useRef<TaskFields | null>(task ? fieldsOf(task) : null);
+    // Project the task had when this screen opened it (e.g. created from a project
+    // page). Only a project the user picks here counts as content on Back.
+    const openedProjectIDRef = useRef<string | null>(task ? task.projectID ?? null : null);
     const saveQueueRef = useRef<Promise<unknown>>(Promise.resolve());
 
     const saveTask = useCallback((options?: { deriveTitle?: boolean }): Promise<boolean> => {
@@ -166,6 +169,7 @@ export function TaskDetailScreen() {
             // The task arrived after first render (e.g. just created): load it now.
             const loaded = fieldsOf(task);
             baselineRef.current = loaded;
+            openedProjectIDRef.current = loaded.projectID;
             setTitle(loaded.title);
             setBody(loaded.body);
             setDueDate(loaded.dueDate ? dayjs(loaded.dueDate).format('YYYY-MM-DD') : undefined);
@@ -267,8 +271,9 @@ export function TaskDetailScreen() {
         if (!stored) return false;
         const f = currentFields();
         const hasSubtasks = (useTaskStore.getState().subtasks[id] ?? []).length > 0;
+        const openedProjectID = openedProjectIDRef.current ?? stored.projectID ?? null;
         const empty = (t: { title: string; body: string; dueDate: number | null; projectID: string | null; isRecurring: boolean }) =>
-            !t.title.trim() && !t.body.trim() && t.dueDate == null && !t.projectID && !t.isRecurring;
+            !t.title.trim() && !t.body.trim() && t.dueDate == null && (t.projectID ?? null) === openedProjectID && !t.isRecurring;
         return empty(f) && empty(stored) && !hasSubtasks && stored.status === 'open' && stored.creatorID === useAuthStore.getState().userId;
     };
 

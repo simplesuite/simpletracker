@@ -198,6 +198,9 @@ export function NoteDetailScreen() {
     const handlingBackRef = useRef(false);
     // Last values known to match the store (as loaded or as last saved). Dirty = local differs from this.
     const snapshotRef = useRef({ title: note?.title ?? '', body: note?.body ?? '', projectID: note?.projectID ?? '' });
+    // Project the note had when this screen opened it (e.g. created from a project
+    // page). Only a project the user picks here counts as content on Back.
+    const openedProjectIDRef = useRef<string | null>(note ? note.projectID ?? '' : null);
     const pendingTitlesRef = useRef(new Map<string, string>());
     const convertingRef = useRef(false);
     const addingItemRef = useRef(false);
@@ -227,6 +230,7 @@ export function NoteDetailScreen() {
     // from another device); edited fields keep the local text until it is saved.
     useEffect(() => {
         if (!note) return;
+        if (openedProjectIDRef.current === null) openedProjectIDRef.current = note.projectID ?? '';
         const snap = snapshotRef.current;
         if (titleRef.current === snap.title) {
             snap.title = note.title;
@@ -320,6 +324,7 @@ export function NoteDetailScreen() {
         const fresh = state.getNoteById(id);
         if (!fresh) return null;
         const snap = snapshotRef.current;
+        const openedProjectID = openedProjectIDRef.current ?? fresh.projectID ?? '';
         // Delete only when the note is blank in every respect, judged on the store as it is now.
         const canDelete = titleRef.current.trim() === '' && bodyRef.current.trim() === ''
             && fresh.title.trim() === '' && fresh.body.trim() === ''
@@ -327,7 +332,7 @@ export function NoteDetailScreen() {
             && fresh.noteType === 'text'
             && (state.listItems[id]?.length ?? 0) === 0
             && fresh.creatorID === userId
-            && !fresh.projectID && !projectIDRef.current
+            && (fresh.projectID ?? '') === openedProjectID && projectIDRef.current === openedProjectID
             && !fresh.pinned
             && !shareOpenedRef.current;
         if (canDelete) {
