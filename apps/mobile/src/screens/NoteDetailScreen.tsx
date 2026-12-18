@@ -1,6 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { Animated, Easing, Pressable, ScrollView, useWindowDimensions, View } from 'react-native';
+import { Alert, Animated, Easing, Pressable, ScrollView, useWindowDimensions, View } from 'react-native';
 import type { RouteProp } from '@react-navigation/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useNavigation, useRoute } from '@react-navigation/native';
@@ -11,6 +11,7 @@ import type { RootStackParamList } from '../navigation/types';
 import { ShareNoteDialog } from '../components/ShareNoteDialog';
 import { ChecklistDragHandle, useChecklistDrag } from '../components/ChecklistDrag';
 import { moveItem } from '../lib/checklistReorder';
+import { checklistToText, textToChecklistEntries } from '../lib/checklistConvert';
 import { MarkdownPreview } from '../components/MarkdownPreview';
 import { useAuthStore } from '../store/authStore';
 import { useThemeStore } from '../store/themeStore';
@@ -18,6 +19,68 @@ import { useThemeStore } from '../store/themeStore';
 const collapseKey = (noteId: string) => `simpletracker.note.${noteId}.completedCollapsed`;
 
 type BodyMode = 'edit' | 'preview';
+
+const MAX_TITLE_LENGTH = 255;
+
+/**
+ * Title field of one checklist row. Keeps the text in local state and reports it to the
+ * parent only as a draft; the store is written on blur, submit or after a typing pause.
+ */
+function ChecklistTitleField({ itemID, title, label, inputClassName, className, onDraft, onCommit }: {
+    itemID: string;
+    title: string;
+    label: string;
+    inputClassName?: string;
+    className?: string;
+    onDraft: (itemID: string, text: string) => void;
+    onCommit: (itemID: string, text: string, final: boolean) => void;
+}) {
+    const [text, setText] = useState(title);
+    const textRef = useRef(title);
+    const focusedRef = useRef(false);
+    const timerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+    const commitRef = useRef(onCommit);
+    commitRef.current = onCommit;
+
+    useEffect(() => {
+        if (!focusedRef.current) {
+            textRef.current = title;
+            setText(title);
+        }
+    }, [title]);
+
+    // Row going away (completed, deleted, screen closed): write any pending edit.
+    useEffect(() => () => {
+        clearTimeout(timerRef.current);
+        commitRef.current(itemID, textRef.current, true);
+    }, [itemID]);
+
+    const commit = (final: boolean) => {
+        clearTimeout(timerRef.current);
+        onCommit(itemID, textRef.current, final);
+    };
+
+    return (
+        <TextField
+            value={text}
+            onChangeText={(next) => {
+                textRef.current = next;
+                setText(next);
+                onDraft(itemID, next);
+                clearTimeout(timerRef.current);
+                timerRef.current = setTimeout(() => commit(false), 1000);
+            }}
+            onFocus={() => { focusedRef.current = true; }}
+            onBlur={() => { focusedRef.current = false; commit(true); }}
+            onSubmitEditing={() => commit(true)}
+            maxLength={255}
+            accessibilityLabel={label}
+            borderless
+            inputClassName={inputClassName}
+            className={className}
+        />
+    );
+}
 
 /**
  * Segmented "slider" that toggles the markdown body between an editor and a
@@ -102,6 +165,8 @@ export function NoteDetailScreen() {
     const deleteNote = useNoteStore((state) => state.deleteNote);
     const listItems = useNoteStore((state) => state.listItems[id]) ?? [];
     const addListItem = useNoteStore((state) => state.addListItem);
+    const addListItems = useNoteStore((state) => state.addListItems);
+    const deleteAllListItems = useNoteStore((state) => state.deleteAllListItems);
     const toggleListItem = useNoteStore((state) => state.toggleListItem);
     const updateListItemTitle = useNoteStore((state) => state.updateListItemTitle);
     const deleteListItem = useNoteStore((state) => state.deleteListItem);
@@ -131,6 +196,12 @@ export function NoteDetailScreen() {
     const bodyRef = useRef(body);
     const projectIDRef = useRef(projectID);
     const handlingBackRef = useRef(false);
+    // Last values known to match the store (as loaded or as last saved). Dirty = local differs from this.
+    const snapshotRef = useRef({ title: note?.title ?? '', body: note?.body ?? '', projectID: note?.projectID ?? '' });
+    const pendingTitlesRef = useRef(new Map<string, string>());
+    const convertingRef = useRef(false);
+    const addingItemRef = useRef(false);
+    const shareOpenedRef = useRef(false);
     titleRef.current = title;
     bodyRef.current = body;
     projectIDRef.current = projectID;
@@ -152,15 +223,28 @@ export function NoteDetailScreen() {
         return () => navigation.setOptions({ headerRight: undefined });
     }, [navigation, theme.onSurface]);
 
+    // Follow the store: fields the user has not edited take the stored value (e.g. an edit
+    // from another device); edited fields keep the local text until it is saved.
     useEffect(() => {
         if (!note) return;
-        setTitle(note.title);
-        setBody(note.body);
+        const snap = snapshotRef.current;
+        if (titleRef.current === snap.title) {
+            snap.title = note.title;
+            if (titleRef.current !== note.title) setTitle(note.title);
+        }
+        if (bodyRef.current === snap.body) {
+            snap.body = note.body;
+            if (bodyRef.current !== note.body) setBody(note.body);
+        }
+        const storedProject = note.projectID ?? '';
+        if (projectIDRef.current === snap.projectID) {
+            snap.projectID = storedProject;
+            if (projectIDRef.current !== storedProject) setProjectID(storedProject);
+        }
         setNoteType(note.noteType);
         setPinned(note.pinned);
         setArchived(note.archived);
-        setProjectID(note.projectID ?? '');
-    }, [note?.recordID]);
+    }, [note]);
 
     useEffect(() => {
         let mounted = true;
@@ -174,45 +258,117 @@ export function NoteDetailScreen() {
         void AsyncStorage.setItem(collapseKey(id), String(completedCollapsed));
     }, [id, completedCollapsed]);
 
-    useEffect(() => {
-        const timer = setTimeout(async () => {
-            if (id && note) await updateNote(id, { title: titleRef.current, body: bodyRef.current, projectID: projectIDRef.current || null });
-        }, 1000);
-        return () => clearTimeout(timer);
-    }, [title, body, projectID, id, note, updateNote]);
+    /** Writes only the fields that differ from the snapshot. Returns true when nothing needed saving. */
+    const saveChanges = async (): Promise<boolean> => {
+        if (!useNoteStore.getState().getNoteById(id)) return true;
+        const snap = snapshotRef.current;
+        const sent = { title: titleRef.current, body: bodyRef.current, projectID: projectIDRef.current };
+        const changes: { title?: string; body?: string; projectID?: string | null } = {};
+        if (sent.title !== snap.title) changes.title = sent.title;
+        if (sent.body !== snap.body) changes.body = sent.body;
+        if (sent.projectID !== snap.projectID) changes.projectID = sent.projectID || null;
+        if (Object.keys(changes).length === 0) return true;
+        const ok = await updateNote(id, changes);
+        if (ok) {
+            if ('title' in changes) snap.title = sent.title;
+            if ('body' in changes) snap.body = sent.body;
+            if ('projectID' in changes) snap.projectID = sent.projectID;
+        }
+        return ok;
+    };
+    const saveChangesRef = useRef(saveChanges);
+    saveChangesRef.current = saveChanges;
 
+    useEffect(() => {
+        const timer = setTimeout(() => { void saveChangesRef.current(); }, 1000);
+        return () => clearTimeout(timer);
+    }, [title, body, projectID]);
+
+    /** Writes pending checklist title edits. Returns false when any write failed. */
+    const flushChecklistTitles = async (): Promise<boolean> => {
+        const results = await Promise.all([...pendingTitlesRef.current.entries()].map(([itemID, text]) => commitItemTitle(itemID, text, true)));
+        return results.every(Boolean);
+    };
+
+    const commitItemTitle = async (itemID: string, text: string, final: boolean): Promise<boolean> => {
+        if (!pendingTitlesRef.current.has(itemID)) return true;
+        const trimmed = text.trim();
+        if (!trimmed) {
+            // Blank items are not allowed: keep waiting while typing, remove the item once editing ends.
+            if (!final) return true;
+            pendingTitlesRef.current.delete(itemID);
+            const removed = await deleteListItem(itemID);
+            if (!removed) setStatusMessage(useNoteStore.getState().error ?? 'Unable to remove blank item.');
+            return removed;
+        }
+        pendingTitlesRef.current.delete(itemID);
+        const item = useNoteStore.getState().listItems[id]?.find((entry) => entry.recordID === itemID);
+        if (!item || item.title === trimmed) return true;
+        const ok = await updateListItemTitle(itemID, trimmed);
+        if (!ok) setStatusMessage(useNoteStore.getState().error ?? 'Unable to save checklist item.');
+        return ok;
+    };
+    const commitItemTitleRef = useRef(commitItemTitle);
+    commitItemTitleRef.current = commitItemTitle;
+    const stableCommitItemTitle = useRef((itemID: string, text: string, final: boolean) => { void commitItemTitleRef.current(itemID, text, final); }).current;
+    const stableDraftItemTitle = useRef((itemID: string, text: string) => { pendingTitlesRef.current.set(itemID, text); }).current;
+
+    /** Saves or deletes on Back. Returns an error message, or null when Back may proceed. */
+    const finishNote = async (): Promise<string | null> => {
+        if (!(await flushChecklistTitles())) return useNoteStore.getState().error ?? 'Unable to save checklist.';
+        const state = useNoteStore.getState();
+        const fresh = state.getNoteById(id);
+        if (!fresh) return null;
+        const snap = snapshotRef.current;
+        // Delete only when the note is blank in every respect, judged on the store as it is now.
+        const canDelete = titleRef.current.trim() === '' && bodyRef.current.trim() === ''
+            && fresh.title.trim() === '' && fresh.body.trim() === ''
+            && fresh.title === snap.title && fresh.body === snap.body
+            && fresh.noteType === 'text'
+            && (state.listItems[id]?.length ?? 0) === 0
+            && fresh.creatorID === userId
+            && !fresh.projectID && !projectIDRef.current
+            && !fresh.pinned
+            && !shareOpenedRef.current;
+        if (canDelete) {
+            return (await deleteNote(id)) ? null : (useNoteStore.getState().error ?? 'Unable to delete note.');
+        }
+        return (await saveChanges()) ? null : (useNoteStore.getState().error ?? 'Unable to save note.');
+    };
+    const finishNoteRef = useRef(finishNote);
+    finishNoteRef.current = finishNote;
+
+    const hasNote = !!note;
     useEffect(() => {
         const unsubscribe = navigation.addListener('beforeRemove', (event) => {
-            if (!note || handlingBackRef.current) return;
+            if (!hasNote || handlingBackRef.current) return;
 
             event.preventDefault();
-            handlingBackRef.current = true;
-            void (async () => {
-                // Read the freshest grouped items straight from the store rather
-                // than the render-captured `listItems`. Right after switching into
-                // a note, the RAF-batched bridge may not have grouped this note's
-                // items yet, so the captured array is transiently empty. Treating
-                // that as "no items" would delete a populated checklist. Only
-                // consider a list note blank when its items are known-loaded (the
-                // key exists in the map) AND there are none.
-                const groupedItems = useNoteStore.getState().listItems[id];
-                const listItemsLoaded = groupedItems !== undefined;
-                const listIsEmpty = listItemsLoaded && groupedItems.length === 0;
-                const textIsBlank = titleRef.current.trim().length === 0
-                    && bodyRef.current.trim().length === 0;
-                const blank = textIsBlank && (noteType !== 'list' ? true : listIsEmpty);
-                const success = blank
-                    ? await deleteNote(id)
-                    : await updateNote(id, { title: titleRef.current, body: bodyRef.current, projectID: projectIDRef.current || null });
-                if (success) navigation.dispatch(event.data.action);
-                else {
-                    handlingBackRef.current = false;
-                    setStatusMessage(useNoteStore.getState().error ?? 'Unable to save note.');
+            const run = async () => {
+                handlingBackRef.current = true;
+                const failure = await finishNoteRef.current();
+                if (!failure) {
+                    navigation.dispatch(event.data.action);
+                    return;
                 }
-            })();
+                handlingBackRef.current = false;
+                Alert.alert('Could not save note', failure, [
+                    { text: 'Keep editing', style: 'cancel' },
+                    { text: 'Retry', onPress: () => { void run(); } },
+                    {
+                        text: 'Discard changes',
+                        style: 'destructive',
+                        onPress: () => {
+                            handlingBackRef.current = true;
+                            navigation.dispatch(event.data.action);
+                        },
+                    },
+                ]);
+            };
+            void run();
         });
         return unsubscribe;
-    }, [navigation, note, id, noteType, deleteNote, updateNote]);
+    }, [navigation, hasNote]);
 
     useEffect(() => {
         if (id && noteType === 'list') void fetchListItems(id);
@@ -233,43 +389,67 @@ export function NoteDetailScreen() {
     const iconColor = theme.secondary;
 
     const handleTogglePin = async () => {
-        if (!id) return;
+        if (!id || !isCreator) return;
         const success = await togglePinNote(id);
         if (success) setPinned((value) => !value);
         else setStatusMessage(useNoteStore.getState().error ?? 'Unable to update pin status.');
     };
 
     const handleArchive = async () => {
-        if (!id) return;
+        if (!id || !isCreator) return;
         const success = archived ? await unarchiveNote(id) : await archiveNote(id);
         if (success) setArchived((value) => !value);
         else setStatusMessage(useNoteStore.getState().error ?? 'Unable to update archive status.');
     };
 
     const handleToggleNoteType = async () => {
-        if (!id) return;
-        const newType: 'text' | 'list' = noteType === 'text' ? 'list' : 'text';
-        if (newType === 'list') {
-            for (const line of body.split('\n').filter((line) => line.trim().length > 0)) await addListItem(id, line.trim().slice(0, 255));
-            const success = await updateNote(id, { noteType: newType, body: '' });
-            if (!success) return setStatusMessage(useNoteStore.getState().error ?? 'Unable to change note type.');
-            setBody('');
-            setNoteType(newType);
-        } else {
-            const combinedBody = sortedItems.map((item) => item.title).join('\n');
-            const success = await updateNote(id, { noteType: newType, body: combinedBody });
-            if (!success) return setStatusMessage(useNoteStore.getState().error ?? 'Unable to change note type.');
-            setNoteType(newType);
-            setBody(combinedBody);
-            for (const item of sortedItems) await deleteListItem(item.recordID);
+        if (!id || convertingRef.current) return;
+        convertingRef.current = true;
+        const fail = () => setStatusMessage(useNoteStore.getState().error ?? 'Unable to change note type.');
+        try {
+            if (noteType === 'text') {
+                const entries = textToChecklistEntries(bodyRef.current);
+                if (!entries) {
+                    setStatusMessage('Too long to convert: a checklist holds at most 100 items. Shorten the note first.');
+                    return;
+                }
+                // Items left over from an earlier failed conversion: the text is the source of truth now.
+                if ((useNoteStore.getState().listItems[id]?.length ?? 0) > 0 && !(await deleteAllListItems(id))) return fail();
+                if (entries.length > 0 && !(await addListItems(id, entries))) return fail();
+                if (!(await updateNote(id, { noteType: 'list', body: '' }))) {
+                    await deleteAllListItems(id);
+                    return fail();
+                }
+                snapshotRef.current.body = '';
+                setBody('');
+                setNoteType('list');
+            } else {
+                if (!(await flushChecklistTitles())) return fail();
+                const items = useNoteStore.getState().listItems[id] ?? [];
+                const text = checklistToText(items);
+                if (!(await updateNote(id, { noteType: 'text', body: text }))) return fail();
+                snapshotRef.current.body = text;
+                setBody(text);
+                setNoteType('text');
+                if (items.length > 0 && !(await deleteAllListItems(id))) {
+                    setStatusMessage('Converted to text, but some checklist items could not be removed. Their text is kept in the note.');
+                }
+            }
+        } finally {
+            convertingRef.current = false;
         }
     };
 
     const handleAddListItem = async () => {
-        if (!listItemInput.trim() || !id) return;
-        const result = await addListItem(id, listItemInput.trim());
-        if (result) setListItemInput('');
-        else setStatusMessage(useNoteStore.getState().error ?? 'Unable to add checklist item.');
+        if (!listItemInput.trim() || !id || addingItemRef.current) return;
+        addingItemRef.current = true;
+        try {
+            const result = await addListItem(id, listItemInput.trim());
+            if (result) setListItemInput('');
+            else setStatusMessage(useNoteStore.getState().error ?? 'Unable to add checklist item.');
+        } finally {
+            addingItemRef.current = false;
+        }
     };
 
     const reorderItem = async (itemID: string, targetIndex: number) => {
@@ -297,8 +477,10 @@ export function NoteDetailScreen() {
         setProjectID(next);
         setProjectDialogOpen(false);
         const success = await updateNote(id, { projectID: next || null });
-        if (!success) {
-            setProjectID(note?.projectID ?? '');
+        if (success) {
+            snapshotRef.current.projectID = next;
+        } else {
+            setProjectID(snapshotRef.current.projectID);
             setStatusMessage(useNoteStore.getState().error ?? 'Unable to update project.');
         }
     };
@@ -307,6 +489,7 @@ export function NoteDetailScreen() {
         setDeleteDialogOpen(false);
         if (!id) return;
         handlingBackRef.current = true;
+        pendingTitlesRef.current.clear();
         const success = await deleteNote(id);
         if (success) navigation.goBack();
         else {
@@ -326,7 +509,7 @@ export function NoteDetailScreen() {
                 keyboardShouldPersistTaps="handled"
             >
                 <View className="gap-3">
-                    <Pressable onPress={() => setProjectDialogOpen(true)}>
+                    <Pressable onPress={() => setProjectDialogOpen(true)} accessibilityRole="button" accessibilityLabel="Project" accessibilityHint="Choose a project for this note">
                         <TextField
                             placeholder="Project"
                             value={projects.find((project) => project.recordID === projectID)?.name ?? ''}
@@ -334,7 +517,7 @@ export function NoteDetailScreen() {
                             trailing={<MaterialCommunityIcons name="chevron-down" size={20} color={theme.onSurfaceVariant} />}
                         />
                     </Pressable>
-                    <TextField placeholder="Untitled" value={title} onChangeText={setTitle} borderless inputClassName="text-2xl font-semibold" />
+                    <TextField placeholder="Untitled" value={title} onChangeText={setTitle} maxLength={MAX_TITLE_LENGTH} accessibilityLabel="Note title" borderless inputClassName="text-2xl font-semibold" />
                 </View>
 
                 {noteType === 'text'
@@ -362,12 +545,12 @@ export function NoteDetailScreen() {
                                 <Button variant="text" compact onPress={() => setCompletedCollapsed((value) => !value)}>
                                     {completedCollapsed ? 'Show completed' : 'Hide completed'}</Button> : null}
                         </View>
-                        {activeItems.length === 0 && completedItems.length === 0 ? <Text variant="bodySmall" className="px-4 py-2">Add your first item below.</Text> : null}{activeItems.map((item, index) => <Animated.View key={item.recordID} onLayout={(event) => drag.onRowLayout(item.recordID, event.nativeEvent.layout)} style={[{ backgroundColor: theme.background }, drag.rowStyle(item.recordID, index)]}><View className="flex-row items-center border-t border-outline-variant py-1 dark:border-outline-variant-dark"><Checkbox status="unchecked" onPress={() => toggleListItem(item.recordID)} accessibilityLabel={`Toggle ${item.title}`} /><TextField value={item.title} onChangeText={(text) => updateListItemTitle(item.recordID, text)} borderless className="min-w-0 flex-1" /><ChecklistDragHandle label={`Drag to reorder ${item.title}`} color={theme.onSurfaceVariant} {...drag.handleCallbacks(item.recordID)} /><Button variant="text" compact icon={<MaterialCommunityIcons name="delete-outline" size={19} color={theme.onSurfaceVariant} />} accessibilityLabel="Delete checklist item" onPress={() => deleteListItem(item.recordID)} /></View></Animated.View>)}{!completedCollapsed && completedItems.length > 0 ? <View className="mt-2 border-t border-outline-variant pt-1 dark:border-outline-variant-dark">{completedItems.map((item) => <View key={item.recordID} className="flex-row items-center"><Checkbox status="checked" onPress={() => toggleListItem(item.recordID)} accessibilityLabel={`Toggle ${item.title}`} /><TextField value={item.title} onChangeText={(text) => updateListItemTitle(item.recordID, text)} borderless inputClassName="line-through text-on-surface-variant" className="min-w-0 flex-1" /><Button variant="text" compact icon={<MaterialCommunityIcons name="delete-outline" size={19} color={theme.onSurfaceVariant} />} accessibilityLabel="Delete completed checklist item" onPress={() => deleteListItem(item.recordID)} /></View>)}<Button variant="danger" compact className="mt-2 self-start" onPress={() => setDeleteCompletedDialogOpen(true)}>Delete all completed</Button></View> : null}<View className="mt-3 flex-row items-center gap-2 px-4"><TextField placeholder="Add an item" value={listItemInput} onChangeText={setListItemInput} className="min-w-0 flex-1" /><Button compact onPress={handleAddListItem} disabled={!listItemInput.trim()}>Add</Button></View>
+                        {activeItems.length === 0 && completedItems.length === 0 ? <Text variant="bodySmall" className="px-4 py-2">Add your first item below.</Text> : null}{activeItems.map((item, index) => <Animated.View key={item.recordID} onLayout={(event) => drag.onRowLayout(item.recordID, event.nativeEvent.layout)} style={[{ backgroundColor: theme.background }, drag.rowStyle(item.recordID, index)]}><View className="flex-row items-center border-t border-outline-variant py-1 dark:border-outline-variant-dark"><Checkbox status="unchecked" onPress={() => toggleListItem(item.recordID)} accessibilityLabel={`Toggle ${item.title || 'checklist item'}`} /><ChecklistTitleField itemID={item.recordID} title={item.title} label={`Checklist item ${index + 1}`} onDraft={stableDraftItemTitle} onCommit={stableCommitItemTitle} className="min-w-0 flex-1" /><ChecklistDragHandle label={`Drag to reorder ${item.title}`} color={theme.onSurfaceVariant} {...drag.handleCallbacks(item.recordID)} /><Button variant="text" compact icon={<MaterialCommunityIcons name="delete-outline" size={19} color={theme.onSurfaceVariant} />} accessibilityLabel="Delete checklist item" onPress={() => deleteListItem(item.recordID)} /></View></Animated.View>)}{!completedCollapsed && completedItems.length > 0 ? <View className="mt-2 border-t border-outline-variant pt-1 dark:border-outline-variant-dark">{completedItems.map((item) => <View key={item.recordID} className="flex-row items-center"><Checkbox status="checked" onPress={() => toggleListItem(item.recordID)} accessibilityLabel={`Toggle ${item.title || 'checklist item'}`} /><ChecklistTitleField itemID={item.recordID} title={item.title} label="Completed checklist item" onDraft={stableDraftItemTitle} onCommit={stableCommitItemTitle} inputClassName="line-through text-on-surface-variant" className="min-w-0 flex-1" /><Button variant="text" compact icon={<MaterialCommunityIcons name="delete-outline" size={19} color={theme.onSurfaceVariant} />} accessibilityLabel="Delete completed checklist item" onPress={() => deleteListItem(item.recordID)} /></View>)}<Button variant="danger" compact className="mt-2 self-start" onPress={() => setDeleteCompletedDialogOpen(true)}>Delete all completed</Button></View> : null}<View className="mt-3 flex-row items-center gap-2 px-4"><TextField placeholder="Add an item" value={listItemInput} onChangeText={setListItemInput} onSubmitEditing={handleAddListItem} maxLength={255} accessibilityLabel="New checklist item" className="min-w-0 flex-1" /><Button compact onPress={handleAddListItem} disabled={!listItemInput.trim()}>Add</Button></View>
                     </View>}
 
             </ScrollView>
 
-            <Dialog visible={menuOpen} onDismiss={() => setMenuOpen(false)} title="More options" actions={<Button variant="text" compact onPress={() => setMenuOpen(false)}>Close</Button>}><View className="gap-2"><Text variant="label">Note type</Text><Button variant={noteType === 'text' ? 'tonal' : 'outlined'} compact className="justify-start" disabled={archived || noteType === 'text'} icon={<MaterialCommunityIcons name="note-text-outline" size={18} color={theme.onSurfaceVariant} />} onPress={() => { setMenuOpen(false); void handleToggleNoteType(); }}>Text note</Button><Button variant={noteType === 'list' ? 'tonal' : 'outlined'} compact className="justify-start" disabled={archived || noteType === 'list'} icon={<MaterialCommunityIcons name="format-list-checks" size={18} color={theme.onSurfaceVariant} />} onPress={() => { setMenuOpen(false); void handleToggleNoteType(); }}>Checklist</Button><Text variant="label" className="mt-2">Actions</Text><Button variant="outlined" compact className="justify-start" icon={<MaterialCommunityIcons name={pinned ? 'pin' : 'pin-outline'} size={18} color={iconColor} />} onPress={() => { setMenuOpen(false); void handleTogglePin(); }}>{pinned ? 'Unpin' : 'Pin'}</Button><Button variant="outlined" compact className="justify-start" icon={<MaterialCommunityIcons name={archived ? 'archive' : 'archive-outline'} size={18} color={iconColor} />} onPress={() => { setMenuOpen(false); void handleArchive(); }}>{archived ? 'Unarchive' : 'Archive'}</Button>{isCreator ? <Button variant="outlined" compact className="justify-start" icon={<MaterialCommunityIcons name="share-variant-outline" size={18} color={iconColor} />} onPress={() => { setMenuOpen(false); setShareDialogOpen(true); }}>Share</Button> : null}<Button variant="danger" compact className="justify-start" icon={<MaterialCommunityIcons name="delete-outline" size={18} color={theme.error} />} onPress={() => { setMenuOpen(false); setDeleteDialogOpen(true); }}>Delete</Button></View></Dialog>
+            <Dialog visible={menuOpen} onDismiss={() => setMenuOpen(false)} title="More options" actions={<Button variant="text" compact onPress={() => setMenuOpen(false)}>Close</Button>}><View className="gap-2"><Text variant="label">Note type</Text><Button variant={noteType === 'text' ? 'tonal' : 'outlined'} compact className="justify-start" disabled={archived || noteType === 'text'} icon={<MaterialCommunityIcons name="note-text-outline" size={18} color={theme.onSurfaceVariant} />} onPress={() => { setMenuOpen(false); void handleToggleNoteType(); }}>Text note</Button><Button variant={noteType === 'list' ? 'tonal' : 'outlined'} compact className="justify-start" disabled={archived || noteType === 'list'} icon={<MaterialCommunityIcons name="format-list-checks" size={18} color={theme.onSurfaceVariant} />} onPress={() => { setMenuOpen(false); void handleToggleNoteType(); }}>Checklist</Button>{isCreator ? <><Text variant="label" className="mt-2">Actions</Text><Button variant="outlined" compact className="justify-start" icon={<MaterialCommunityIcons name={pinned ? 'pin' : 'pin-outline'} size={18} color={iconColor} />} onPress={() => { setMenuOpen(false); void handleTogglePin(); }}>{pinned ? 'Unpin' : 'Pin'}</Button><Button variant="outlined" compact className="justify-start" icon={<MaterialCommunityIcons name={archived ? 'archive' : 'archive-outline'} size={18} color={iconColor} />} onPress={() => { setMenuOpen(false); void handleArchive(); }}>{archived ? 'Unarchive' : 'Archive'}</Button><Button variant="outlined" compact className="justify-start" icon={<MaterialCommunityIcons name="share-variant-outline" size={18} color={iconColor} />} onPress={() => { setMenuOpen(false); shareOpenedRef.current = true; setShareDialogOpen(true); }}>Share</Button><Button variant="danger" compact className="justify-start" icon={<MaterialCommunityIcons name="delete-outline" size={18} color={theme.error} />} onPress={() => { setMenuOpen(false); setDeleteDialogOpen(true); }}>Delete</Button></> : <Text variant="bodySmall" className="mt-2">Shared with you. Only the owner can pin, archive, share or delete this note.</Text>}</View></Dialog>
             <Dialog visible={projectDialogOpen} onDismiss={() => setProjectDialogOpen(false)} title="Assign project" actions={<Button variant="text" compact onPress={() => setProjectDialogOpen(false)}>Done</Button>}><ScrollView className="max-h-80"><Button variant={projectID === '' ? 'tonal' : 'outlined'} compact className="mb-2 justify-start" onPress={() => handleProjectChange(null)}>No project</Button>{projects.map((project) => <Button key={project.recordID} variant={project.recordID === projectID ? 'tonal' : 'outlined'} compact className="mb-2 justify-start" onPress={() => handleProjectChange(project.recordID)}>{project.name || '(untitled project)'}</Button>)}</ScrollView></Dialog>
             <Dialog visible={deleteDialogOpen} onDismiss={() => setDeleteDialogOpen(false)} title="Delete note" actions={<><Button variant="text" compact onPress={() => setDeleteDialogOpen(false)}>Cancel</Button><Button variant="danger" compact onPress={handleDeleteNote}>Delete</Button></>}><Text>{isNoteBlank() ? 'This note is empty. Are you sure you want to delete it?' : 'Are you sure you want to delete this note?'}</Text></Dialog>
             <Dialog visible={deleteCompletedDialogOpen} onDismiss={() => setDeleteCompletedDialogOpen(false)} title="Delete completed items" actions={<><Button variant="text" compact onPress={() => setDeleteCompletedDialogOpen(false)}>Cancel</Button><Button variant="danger" compact loading={deletingCompleted} onPress={handleDeleteAllCompleted}>Delete all</Button></>}><Text>Delete {completedItems.length} completed checklist item{completedItems.length === 1 ? '' : 's'}? This cannot be undone.</Text></Dialog>

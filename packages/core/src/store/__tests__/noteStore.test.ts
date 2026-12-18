@@ -785,3 +785,77 @@ describe('note writes use the live record', () => {
         expect((notes$ as any)['note-1'].peek().body).toBe('Edited');
     });
 });
+
+describe('list item ordering and bulk operations', () => {
+    const baseNote = (overrides: Partial<Note> = {}): Note => ({
+        recordID: 'note-1',
+        creatorID: 'test-user-id-123',
+        title: 'T',
+        body: '',
+        createdAt: 1,
+        updatedAt: 1,
+        projectID: null,
+        archived: false,
+        pinned: false,
+        noteType: 'list',
+        ...overrides,
+    });
+
+    beforeEach(() => {
+        (noteListItems$ as any).set({});
+        useNoteStore.setState({ listItems: {} });
+        seedNotes([baseNote()]);
+    });
+
+    it('back-to-back addListItem calls get unique ascending indexOrder without waiting for the bridge', async () => {
+        const added = await Promise.all(['a', 'b', 'c'].map((t) => useNoteStore.getState().addListItem('note-1', t)));
+        const orders = added.map((i) => i!.indexOrder);
+        expect(new Set(orders).size).toBe(3);
+        expect(orders).toEqual([...orders].sort((x, y) => x - y));
+    });
+
+    it('addListItem enforces the 100 item cap against live data', async () => {
+        for (let i = 0; i < 100; i++) await useNoteStore.getState().addListItem('note-1', `i${i}`);
+        expect(await useNoteStore.getState().addListItem('note-1', 'one too many')).toBeNull();
+    });
+
+    it('addListItems creates all entries in order with completion state', async () => {
+        const created = await useNoteStore.getState().addListItems('note-1', [
+            { title: 'one' },
+            { title: 'two', isCompleted: true },
+            { title: 'three' },
+        ]);
+        expect(created!.map((i) => i.title)).toEqual(['one', 'two', 'three']);
+        expect(created!.map((i) => i.isCompleted)).toEqual([false, true, false]);
+        const orders = created!.map((i) => i.indexOrder);
+        expect(new Set(orders).size).toBe(3);
+        expect(orders).toEqual([...orders].sort((x, y) => x - y));
+        expect(Object.keys((noteListItems$ as any).peek())).toHaveLength(3);
+    });
+
+    it('addListItems writes nothing when the batch would exceed the cap or has a blank/long title', async () => {
+        const many = Array.from({ length: 101 }, (_, i) => ({ title: `i${i}` }));
+        expect(await useNoteStore.getState().addListItems('note-1', many)).toBeNull();
+        expect(await useNoteStore.getState().addListItems('note-1', [{ title: 'ok' }, { title: '  ' }])).toBeNull();
+        expect(await useNoteStore.getState().addListItems('note-1', [{ title: 'x'.repeat(256) }])).toBeNull();
+        expect(Object.keys((noteListItems$ as any).peek())).toHaveLength(0);
+    });
+
+    it('deleteAllListItems removes only that note\'s items', async () => {
+        await useNoteStore.getState().addListItems('note-1', [{ title: 'a' }, { title: 'b' }]);
+        await useNoteStore.getState().addListItems('note-2', [{ title: 'other' }]);
+        expect(await useNoteStore.getState().deleteAllListItems('note-1')).toBe(true);
+        const left = Object.values((noteListItems$ as any).peek()) as NoteListItem[];
+        expect(left.map((i) => i.noteID)).toEqual(['note-2']);
+    });
+
+    it('pin, archive, unarchive and delete are refused for a note created by someone else', async () => {
+        seedNotes([baseNote({ creatorID: 'someone-else', noteType: 'text' })]);
+        const s = useNoteStore.getState();
+        expect(await s.togglePinNote('note-1')).toBe(false);
+        expect(await s.archiveNote('note-1')).toBe(false);
+        expect(await s.unarchiveNote('note-1')).toBe(false);
+        expect(await s.deleteNote('note-1')).toBe(false);
+        expect((notes$ as any)['note-1'].peek()).toMatchObject({ pinned: false, archived: false });
+    });
+});
