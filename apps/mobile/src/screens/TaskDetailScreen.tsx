@@ -2,12 +2,12 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import { Pressable, Platform, ScrollView, View } from 'react-native';
 import DateTimePicker from '@expo/ui/community/datetime-picker';
 import type { RouteProp } from '@react-navigation/native';
-import { useBottomTabBarHeight } from '@react-navigation/bottom-tabs';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useNavigation, useRoute } from '@react-navigation/native';
 import { useTaskStore, useProjectStore, recurringSpawnConfirmation } from '@simpletracker/core';
 import { Button, Checkbox, Dialog, Pill, Snackbar, Text, TextField, getUiTheme } from '@simpletracker/ui';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
-import type { TasksStackParamList } from '../navigation/types';
+import type { RootStackParamList } from '../navigation/types';
 import dayjs from 'dayjs';
 import customParseFormat from 'dayjs/plugin/customParseFormat';
 import { useThemeStore } from '../store/themeStore';
@@ -21,10 +21,11 @@ dayjs.extend(customParseFormat);
 type RecurrenceUnit = 'minutes' | 'hours' | 'days' | 'weeks' | 'months';
 
 export function TaskDetailScreen() {
-    const tabBarHeight = useBottomTabBarHeight();
+    // Detail screens sit above the tab bar, so only the device inset is needed.
+    const tabBarHeight = useSafeAreaInsets().bottom;
     const { effectiveTheme } = useThemeStore();
     const theme = getUiTheme(effectiveTheme);
-    const route = useRoute<RouteProp<TasksStackParamList, 'TaskDetail'>>();
+    const route = useRoute<RouteProp<RootStackParamList, 'TaskDetail'>>();
     const navigation = useNavigation();
     const { id } = route.params;
 
@@ -270,7 +271,9 @@ export function TaskDetailScreen() {
             // The list we return to does not re-run completion, so showing it
             // here (then navigating back shortly after) is the reliable surface.
             setActionNotice(recurringSpawnConfirmation(spawnedTask.dueDate));
-            setTimeout(() => navigation.goBack(), 1400);
+            // Only leave if this screen is still showing, so a manual Back during
+            // the delay doesn't also pop the screen underneath.
+            setTimeout(() => { if (navigation.isFocused()) navigation.goBack(); }, 1400);
         } else {
             navigation.goBack();
         }
