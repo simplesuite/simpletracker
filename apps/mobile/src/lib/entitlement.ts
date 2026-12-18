@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import * as WebBrowser from 'expo-web-browser';
 import { supabase, SUPABASE_URL } from './supabase';
+import { validateStripeUrl, STRIPE_CHECKOUT_HOST, STRIPE_PORTAL_HOST } from './stripeUrl';
 
 const PRODUCTION_URL = 'https://psdmjjcvaxejxktqwdcm.supabase.co';
 
@@ -73,19 +74,18 @@ export function useEntitlement() {
     return { entitlement, subscriptionState: getSubscriptionState(entitlement), loading, error, refresh };
 }
 
-async function openCheckoutFunction(functionName: string): Promise<void> {
+async function openCheckoutFunction(functionName: string, allowedHost: string): Promise<void> {
     const { data, error } = await supabase.functions.invoke(functionName, {
         body: { appKey: 'simpletracker', plan: 'pro' },
     });
     if (error) throw new Error(error.message || 'Unable to contact the billing service.');
-    if (!data?.url) throw new Error('The billing service did not return a URL.');
-    await WebBrowser.openBrowserAsync(data.url);
+    await WebBrowser.openBrowserAsync(validateStripeUrl(data?.url, allowedHost));
 }
 
 export function redirectToCheckout(): Promise<void> {
-    return openCheckoutFunction('create-checkout-session');
+    return openCheckoutFunction('create-checkout-session', STRIPE_CHECKOUT_HOST);
 }
 
 export function redirectToBillingPortal(): Promise<void> {
-    return openCheckoutFunction('create-billing-portal-session');
+    return openCheckoutFunction('create-billing-portal-session', STRIPE_PORTAL_HOST);
 }

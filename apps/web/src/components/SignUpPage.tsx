@@ -54,7 +54,7 @@ export default function SignUpPage() {
         if (email.length < 3) {
             return false
         }
-        if (password.length < 5) {
+        if (password.length < 8) {
             return false
         }
         return true
@@ -65,7 +65,7 @@ export default function SignUpPage() {
             return false
         }
         if (password.length < 8) {
-            setPasswordText('Password must be longer')
+            setPasswordText('Password must be at least 8 characters')
             return false
         }
         if (password !== password1) {

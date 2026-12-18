@@ -17,7 +17,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Check the mobile app versions agree
         run: |
           set -eu
@@ -34,8 +34,8 @@ jobs:
             echo "versionCode is $code but version $app needs $expected (major*10000 + minor*100 + patch)" >&2
             exit 1
           fi
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v7
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           cache: pnpm
@@ -43,3 +43,4 @@ jobs:
       - run: pnpm --filter @simpletracker/core --filter @simpletracker/web --filter @simpletracker/mobile test
       - run: pnpm typecheck
       - run: pnpm web:build
+      - run: pnpm audit --prod --audit-level high
