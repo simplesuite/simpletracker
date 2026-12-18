@@ -31,8 +31,12 @@ fi
 
 npx expo prebuild --platform android --no-install
 
+# The default Gradle heap and metaspace are too small for lint over the Expo
+# modules, which fails with "OutOfMemoryError: Metaspace".
 (
   cd android
+  sed -i '/^org\.gradle\.jvmargs=/d' gradle.properties
+  printf '\norg.gradle.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=1g\n' >> gradle.properties
   ./gradlew assembleRelease --no-daemon \
     -PreactNativeArchitectures="${ARCHS:-armeabi-v7a,arm64-v8a}"
 )
