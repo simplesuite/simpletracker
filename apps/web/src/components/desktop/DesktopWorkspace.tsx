@@ -32,7 +32,7 @@ export default function DesktopWorkspace({ children }: { children: ReactNode }) 
             <AppToolbar desktop />
             <Box sx={{
                 display: 'grid', gridTemplateColumns: { xs: '176px minmax(0, 1fr)', lg: '208px minmax(0, 1fr)' },
-                minHeight: `calc(100dvh - ${desktopToolbarOffset})`, maxWidth: 1920, mx: 'auto',
+                minHeight: `calc(100dvh - ${desktopToolbarOffset})`,
             }}>
                 <Box component="aside" sx={{ bgcolor: 'background.paper', borderRight: 1, borderColor: 'divider', minWidth: 0 }}>
                     <Box sx={{

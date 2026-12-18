@@ -116,7 +116,7 @@ export default function AppToolbar({ desktop = false }: { desktop?: boolean }) {
                 bgcolor: alpha(theme.palette.background.paper, 0.88), borderBottom: 1, borderColor: 'divider',
             })}>
                 <Toolbar disableGutters variant="dense" sx={{
-                    minHeight: desktopToolbarHeight, width: '100%', maxWidth: 1920, mx: 'auto', px: 3,
+                    minHeight: desktopToolbarHeight, width: '100%', px: 3,
                     justifyContent: 'space-between', gap: 1,
                 }}>
                     <Link component={RouterLink} to="/notes" color="inherit" underline="none" aria-label="simpleTracker"
