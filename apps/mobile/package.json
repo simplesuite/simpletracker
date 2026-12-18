@@ -21,7 +21,7 @@
     "@react-navigation/native-stack": "^7.2.0",
     "@simpletracker/core": "workspace:*",
     "@simpletracker/ui": "workspace:*",
-    "@supabase/supabase-js": "^2.120.0",
+    "@supabase/supabase-js": "^2.120.1",
     "dayjs": "^1.11.23",
     "expo": "~57.0.0",
     "expo-clipboard": "~57.0.1",
