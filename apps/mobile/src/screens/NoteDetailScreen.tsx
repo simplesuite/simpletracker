@@ -3,12 +3,12 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Animated, Easing, Pressable, ScrollView, useWindowDimensions, View } from 'react-native';
 import type { GestureResponderEvent } from 'react-native';
 import type { RouteProp } from '@react-navigation/native';
-import { useBottomTabBarHeight } from '@react-navigation/bottom-tabs';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useNavigation, useRoute } from '@react-navigation/native';
 import { useNoteStore, useProjectStore } from '@simpletracker/core';
 import { Button, Card, Checkbox, Dialog, Pill, Snackbar, Text, TextField, getUiTheme } from '@simpletracker/ui';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
-import type { NotesStackParamList } from '../navigation/types';
+import type { RootStackParamList } from '../navigation/types';
 import { ShareNoteDialog } from '../components/ShareNoteDialog';
 import { MarkdownPreview } from '../components/MarkdownPreview';
 import { useAuthStore } from '../store/authStore';
@@ -84,11 +84,12 @@ function MarkdownModeToggle({ mode, onChange, tokens }: { mode: BodyMode; onChan
 }
 
 export function NoteDetailScreen() {
-    const tabBarHeight = useBottomTabBarHeight();
+    // Detail screens sit above the tab bar, so only the device inset is needed.
+    const tabBarHeight = useSafeAreaInsets().bottom;
     const { height: windowHeight } = useWindowDimensions();
     const { effectiveTheme } = useThemeStore();
     const theme = getUiTheme(effectiveTheme);
-    const route = useRoute<RouteProp<NotesStackParamList, 'NoteDetail'>>();
+    const route = useRoute<RouteProp<RootStackParamList, 'NoteDetail'>>();
     const navigation = useNavigation();
     const { id } = route.params;
     const userId = useAuthStore((state) => state.userId);

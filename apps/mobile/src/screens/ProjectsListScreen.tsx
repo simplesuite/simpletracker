@@ -3,6 +3,7 @@ import { FlatList, Pressable, RefreshControl, Text as NativeText, View } from 'r
 import { useBottomTabBarHeight } from '@react-navigation/bottom-tabs';
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
+import { openDetail } from '../navigation/openDetail';
 import { useColorScheme } from 'nativewind';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { refreshAllData, useNoteStore, useProjectStore, useTaskStore } from '@simpletracker/core';
@@ -44,7 +45,7 @@ export function ProjectsListScreen() {
 
     const onAdd = async () => {
         const project = await createBlankProject();
-        navigation.navigate('ProjectDetail', { id: project.recordID });
+        openDetail(navigation, 'ProjectDetail', project.recordID);
     };
 
     const allNotes = [...notes, ...sharedNotes, ...archivedNotes];
@@ -105,7 +106,7 @@ export function ProjectsListScreen() {
                     const stats = getProjectStats(item.recordID);
                     return (
                         <Surface className="mx-4 mb-3 overflow-hidden">
-                            <Pressable onPress={() => navigation.navigate('ProjectDetail', { id: item.recordID })} className="active:opacity-70">
+                            <Pressable onPress={() => openDetail(navigation, 'ProjectDetail', item.recordID)} className="active:opacity-70">
                                 <View className="flex-row items-center px-4 py-3">
                                     <View className="h-11 w-11 items-center justify-center rounded-2xl bg-primary-container dark:bg-primary-container-dark">
                                         <MaterialCommunityIcons name="folder-outline" size={22} color={theme.primary} />

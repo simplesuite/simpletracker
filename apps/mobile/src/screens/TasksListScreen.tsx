@@ -3,6 +3,7 @@ import { Pressable, RefreshControl, ScrollView, Text as NativeText, TextInput, V
 import { useBottomTabBarHeight } from '@react-navigation/bottom-tabs';
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
+import { openDetail } from '../navigation/openDetail';
 import { useColorScheme } from 'nativewind';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { refreshAllData, useProjectStore, useTaskStore, recurringSpawnConfirmation } from '@simpletracker/core';
@@ -87,7 +88,7 @@ export function TasksListScreen() {
             return;
         }
         const visible = await waitForStoreRecord(() => useTaskStore.getState().tasks.some((item) => item.recordID === task.recordID));
-        if (visible) navigation.navigate('TaskDetail', { id: task.recordID });
+        if (visible) openDetail(navigation, 'TaskDetail', task.recordID);
         else setActionError(useTaskStore.getState().error ?? 'Unable to create task. Check your connection and try again.');
     };
 
@@ -268,7 +269,7 @@ export function TasksListScreen() {
                 </Pressable>
                 <Pressable
                     accessibilityRole="button"
-                    onPress={() => navigation.navigate('TaskDetail', { id: item.recordID })}
+                    onPress={() => openDetail(navigation, 'TaskDetail', item.recordID)}
                     className="min-w-0 flex-1 active:opacity-70"
                 >
                     <NativeText numberOfLines={1} className={`text-base font-medium text-on-surface dark:text-on-surface-dark ${isCompleted ? 'line-through opacity-60' : ''}`}>

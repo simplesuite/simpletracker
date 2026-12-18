@@ -1,24 +1,21 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, ScrollView, View } from 'react-native';
-import type { CompositeNavigationProp, RouteProp } from '@react-navigation/native';
-import { useBottomTabBarHeight } from '@react-navigation/bottom-tabs';
+import type { RouteProp } from '@react-navigation/native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useNavigation, useRoute } from '@react-navigation/native';
-import type { BottomTabNavigationProp } from '@react-navigation/bottom-tabs';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useNoteStore, useProjectStore, useTaskStore, recurringSpawnConfirmation } from '@simpletracker/core';
 import type { Note, Task } from '@simpletracker/core';
 import { Button, Card, Checkbox, Dialog, Divider, Snackbar, Text, TextField, getUiTheme } from '@simpletracker/ui';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
-import type { ProjectsStackParamList, RootTabParamList } from '../navigation/types';
+import { openDetail } from '../navigation/openDetail';
+import type { RootStackParamList } from '../navigation/types';
 import { ShareProjectDialog } from '../components/ShareProjectDialog';
 import { useAuthStore } from '../store/authStore';
 import { useThemeStore } from '../store/themeStore';
 import { redirectToCheckout, useEntitlement } from '../lib/entitlement';
 
-type ProjectNavigation = CompositeNavigationProp<
-    NativeStackNavigationProp<ProjectsStackParamList, 'ProjectDetail'>,
-    BottomTabNavigationProp<RootTabParamList>
->;
+type ProjectNavigation = NativeStackNavigationProp<RootStackParamList, 'ProjectDetail'>;
 
 function sortByDueDate(a: Task, b: Task) {
     if (a.dueDate != null && b.dueDate != null) return a.dueDate - b.dueDate;
@@ -56,10 +53,11 @@ async function waitForStoreRecord(isPresent: () => boolean): Promise<boolean> {
 }
 
 export function ProjectDetailScreen() {
-    const tabBarHeight = useBottomTabBarHeight();
+    // Detail screens sit above the tab bar, so only the device inset is needed.
+    const tabBarHeight = useSafeAreaInsets().bottom;
     const { effectiveTheme } = useThemeStore();
     const theme = getUiTheme(effectiveTheme);
-    const route = useRoute<RouteProp<ProjectsStackParamList, 'ProjectDetail'>>();
+    const route = useRoute<RouteProp<RootStackParamList, 'ProjectDetail'>>();
     const navigation = useNavigation<ProjectNavigation>();
     const { id } = route.params;
     const userId = useAuthStore((s) => s.userId);
@@ -181,8 +179,8 @@ export function ProjectDetailScreen() {
         }
     }, [fetchArchivedNotes, fetchListItems, listItems, projectNotes, projectArchivedNotes]);
 
-    const openNote = (noteId: string) => navigation.navigate('Notes', { screen: 'NoteDetail', params: { id: noteId } });
-    const openTask = (taskId: string) => navigation.navigate('Tasks', { screen: 'TaskDetail', params: { id: taskId } });
+    const openNote = (noteId: string) => openDetail(navigation, 'NoteDetail', noteId);
+    const openTask = (taskId: string) => openDetail(navigation, 'TaskDetail', taskId);
 
     const addNote = async () => {
         const note = await createNote(id);

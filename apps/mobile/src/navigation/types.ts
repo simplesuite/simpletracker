@@ -4,17 +4,14 @@ import type { NavigatorScreenParams } from '@react-navigation/native';
 
 export type NotesStackParamList = {
     NotesList: undefined;
-    NoteDetail: { id: string };
 };
 
 export type TasksStackParamList = {
     TasksList: undefined;
-    TaskDetail: { id: string };
 };
 
 export type ProjectsStackParamList = {
     ProjectsList: undefined;
-    ProjectDetail: { id: string };
 };
 
 export type SettingsStackParamList = {
@@ -33,4 +30,16 @@ export type RootTabParamList = {
     Tasks: NavigatorScreenParams<TasksStackParamList>;
     Projects: NavigatorScreenParams<ProjectsStackParamList>;
     Settings: NavigatorScreenParams<SettingsStackParamList>;
+};
+
+/**
+ * Detail screens live in one root stack above the tabs. Whichever tab, screen
+ * or notification opens a task, note or project, it is pushed on top of the
+ * current screen, so Back returns to where the user came from.
+ */
+export type RootStackParamList = {
+    Tabs: NavigatorScreenParams<RootTabParamList>;
+    TaskDetail: { id: string };
+    NoteDetail: { id: string };
+    ProjectDetail: { id: string };
 };

@@ -3,6 +3,7 @@ import { Pressable, RefreshControl, ScrollView, SectionList, Text as NativeText,
 import { useBottomTabBarHeight } from '@react-navigation/bottom-tabs';
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
+import { openDetail } from '../navigation/openDetail';
 import { useColorScheme } from 'nativewind';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { refreshAllData, useNoteStore, useProjectStore } from '@simpletracker/core';
@@ -60,7 +61,7 @@ export function NotesListScreen() {
 
     const onAdd = async () => {
         const note = await createNote();
-        if (note) navigation.navigate('NoteDetail', { id: note.recordID });
+        if (note) openDetail(navigation, 'NoteDetail', note.recordID);
     };
 
     const activeNotes = Array.from(new Map([...notes, ...sharedNotes].map((note) => [note.recordID, note])).values())
@@ -183,7 +184,7 @@ export function NotesListScreen() {
 
                     return (
                         <Surface className={`mx-4 mb-3 overflow-hidden ${item.archived ? 'opacity-60' : ''}`}>
-                            <Pressable onPress={() => navigation.navigate('NoteDetail', { id: item.recordID })} className="active:opacity-70">
+                            <Pressable onPress={() => openDetail(navigation, 'NoteDetail', item.recordID)} className="active:opacity-70">
                                 <View className="flex-row items-center px-4 py-3">
                                     <View className={`h-11 w-11 items-center justify-center rounded-2xl ${isChecklist ? 'bg-secondary-container dark:bg-secondary-container-dark' : 'bg-primary-container dark:bg-primary-container-dark'}`}>
                                         <MaterialCommunityIcons

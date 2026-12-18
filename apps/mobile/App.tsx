@@ -3,8 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, AppState, Linking, View } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { StatusBar } from 'expo-status-bar';
-import { createNavigationContainerRef, getFocusedRouteNameFromRoute, NavigationContainer, DefaultTheme as NavigationLightTheme, DarkTheme as NavigationDarkTheme, type RouteProp } from '@react-navigation/native';
-import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
+import { createNavigationContainerRef, NavigationContainer, StackActions, DefaultTheme as NavigationLightTheme, DarkTheme as NavigationDarkTheme } from '@react-navigation/native';
 import { useColorScheme } from 'nativewind';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import NetInfo from '@react-native-community/netinfo';
@@ -14,32 +13,13 @@ import { supabase } from './src/lib/supabase';
 import { useAuthStore } from './src/store/authStore';
 import { isRecentResetRequest, parseAuthLink, RESET_REQUESTED_KEY } from './src/lib/authLinks';
 import { useThemeStore } from './src/store/themeStore';
-import { NotesStack } from './src/navigation/NotesStack';
-import { TasksStack } from './src/navigation/TasksStack';
-import { ProjectsStack } from './src/navigation/ProjectsStack';
-import { SettingsStack } from './src/navigation/SettingsStack';
+import { RootStack } from './src/navigation/RootStack';
 import { AuthStack } from './src/navigation/AuthStack';
-import type { RootTabParamList } from './src/navigation/types';
-import { MaterialCommunityIcons } from '@expo/vector-icons';
-import { FloatingTabBar } from './src/components/ui/FloatingTabBar';
+import type { RootStackParamList } from './src/navigation/types';
 import { SyncStatusBanner } from './src/components/ui/SyncStatusBanner';
 import { cancelLocalTaskNotifications, subscribeToTaskNotificationResponses, syncLocalTaskNotifications } from './src/lib/notifications';
 
-const Tab = createBottomTabNavigator<RootTabParamList>();
-const navigationRef = createNavigationContainerRef<RootTabParamList>();
-
-// Nested stack routes on which the floating tab bar should hide, matching the
-// web app where the bar disappears on the task/note/project detail pages.
-const DETAIL_ROUTES = new Set(['TaskDetail', 'NoteDetail', 'ProjectDetail']);
-
-// Hide the tab bar when a tab's nested stack is focused on a detail screen.
-// FloatingTabBar returns null when it sees tabBarStyle display:'none'.
-function tabScreenOptions({ route }: { route: RouteProp<RootTabParamList> }) {
-    const focused = getFocusedRouteNameFromRoute(route);
-    return focused && DETAIL_ROUTES.has(focused)
-        ? { tabBarStyle: { display: 'none' as const } }
-        : {};
-}
+const navigationRef = createNavigationContainerRef<RootStackParamList>();
 
 export default function App() {
     const { effectiveTheme } = useThemeStore();
@@ -79,7 +59,13 @@ export default function App() {
 
     const openPendingTask = useCallback(() => {
         if (!pendingTaskID || !isAuthenticated || !navigationReady || !tasks.some((task) => task.recordID === pendingTaskID)) return;
-        navigationRef.navigate('Tasks', { screen: 'TaskDetail', params: { id: pendingTaskID } });
+        // Already showing this task: don't stack a duplicate.
+        const current = navigationRef.getCurrentRoute();
+        const alreadyOpen = current?.name === 'TaskDetail' && (current.params as { id?: string } | undefined)?.id === pendingTaskID;
+        if (!alreadyOpen) {
+            // Push on the root stack so Back returns to the screen the user was on.
+            navigationRef.dispatch(StackActions.push('TaskDetail', { id: pendingTaskID }));
+        }
         setPendingTaskID(null);
     }, [isAuthenticated, navigationReady, pendingTaskID, tasks]);
 
@@ -207,19 +193,7 @@ export default function App() {
             {isAuthenticated ? <SyncStatusBanner /> : null}
             <NavigationContainer ref={navigationRef} onReady={() => setNavigationReady(true)} theme={navigationTheme}>
                 {isAuthenticated && !recovering ? (
-                    <Tab.Navigator
-                        tabBar={(props) => <FloatingTabBar {...props} />}
-                        screenOptions={{
-                            headerShown: false,
-                            sceneStyle: { backgroundColor: theme.background },
-                            tabBarHideOnKeyboard: true,
-                        }}
-                    >
-                        <Tab.Screen name="Notes" component={NotesStack} options={(props) => ({ tabBarAccessibilityLabel: 'Notes', tabBarIcon: ({ color, size }) => <MaterialCommunityIcons name="note-text-outline" color={color} size={size} />, ...tabScreenOptions(props) })} />
-                        <Tab.Screen name="Tasks" component={TasksStack} options={(props) => ({ tabBarAccessibilityLabel: 'Tasks', tabBarIcon: ({ color, size }) => <MaterialCommunityIcons name="format-list-checks" color={color} size={size} />, ...tabScreenOptions(props) })} />
-                        <Tab.Screen name="Projects" component={ProjectsStack} options={(props) => ({ tabBarAccessibilityLabel: 'Projects', tabBarIcon: ({ color, size }) => <MaterialCommunityIcons name="folder-outline" color={color} size={size} />, ...tabScreenOptions(props) })} />
-                        <Tab.Screen name="Settings" component={SettingsStack} options={{ tabBarAccessibilityLabel: 'Settings', tabBarIcon: ({ color, size }) => <MaterialCommunityIcons name="cog-outline" color={color} size={size} /> }} />
-                    </Tab.Navigator>
+                    <RootStack />
                 ) : <AuthStack key={recovering ? 'recovery' : 'auth'} initialRouteName={recovering ? 'ResetPassword' : undefined} />}
             </NavigationContainer>
         </SafeAreaProvider>
