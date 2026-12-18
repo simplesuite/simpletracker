@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import { v4 as uuid } from 'uuid';
-import { observe } from '@legendapp/state';
+import { observe, syncState } from '@legendapp/state';
 import { getSupabase, getCurrentUserId } from '../runtime';
 import { syncedTable } from '../legend/syncedTable';
 import {
@@ -197,6 +197,10 @@ export const useProjectStore = create<ProjectStore>((set, get) => ({
 
     shareProject: async (projectID, userID) => {
         const uid = currentUserID();
+        if (!useOfflineStore.getState().isOnline) {
+            set({ error: 'You are offline. Sharing needs an internet connection.' });
+            return false;
+        }
         await ensureSession();
 
         const user = await lookupUserByID(userID);
@@ -258,6 +262,10 @@ export const useProjectStore = create<ProjectStore>((set, get) => ({
     },
 
     unshareProject: async (projectID, sharedToID) => {
+        if (!useOfflineStore.getState().isOnline) {
+            set({ error: 'You are offline. Removing a share needs an internet connection.' });
+            return false;
+        }
         await ensureSession();
         const { error } = await getSupabase()
             .from('task_projects_shared')
@@ -270,11 +278,33 @@ export const useProjectStore = create<ProjectStore>((set, get) => ({
             return false;
         }
 
+        // The share row is gone on the server; drop it from the local shared set
+        // when it was the last one, then let the synced copy catch up. Without
+        // this the project stays "shared" here and offline edits are refused.
+        const remaining = Object.values((projectShares$.peek() as Record<string, ProjectShared> | undefined) ?? {}).some(
+            (share) => share && share.projectID === projectID && share.sharedToID !== sharedToID
+        );
+        if (!remaining) {
+            set((state) => {
+                const next = new Set(state.sharedProjectIDs);
+                next.delete(projectID);
+                return { sharedProjectIDs: next };
+            });
+        }
         set({ error: null });
+        try {
+            await (syncState(projectShares$) as unknown as { sync: (o?: { resetLastSync?: boolean }) => Promise<void> | void }).sync({ resetLastSync: true });
+        } catch {
+            // The next refresh reconciles it.
+        }
         return true;
     },
 
     getSharesForProject: async (projectID) => {
+        if (!useOfflineStore.getState().isOnline) {
+            set({ error: 'You are offline. Sharing details need an internet connection.' });
+            return [];
+        }
         await ensureSession();
         const { data, error } = await getSupabase()
             .from('task_projects_shared')

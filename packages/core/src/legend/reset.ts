@@ -10,11 +10,11 @@
  * from config/syncedTable; this module imports the stores' observables).
  */
 
-import { syncState } from '@legendapp/state';
+import { beginBatch, endBatch, internal, syncState } from '@legendapp/state';
 import { setSyncEnabled } from './config';
-import { notes$, noteListItems$ } from '../store/noteStore';
-import { tasks$, subtasks$ } from '../store/taskStore';
-import { projects$, projectShares$ } from '../store/projectStore';
+import { notes$, noteListItems$, useNoteStore } from '../store/noteStore';
+import { tasks$, subtasks$, useTaskStore } from '../store/taskStore';
+import { projects$, projectShares$, useProjectStore } from '../store/projectStore';
 import { useOfflineStore } from '../store/offlineStore';
 import { pendingSetCount, waitForPendingSetsToDrain } from './refresh';
 
@@ -46,6 +46,36 @@ export async function syncBeforeSignOut(timeoutMs = 10000): Promise<number> {
     return countUnsyncedChanges();
 }
 
+/**
+ * Empty every synced observable and the Zustand facades in memory.
+ *
+ * clearPersist only removes the stored copy; the in-memory values would still
+ * render the previous user's data until the next server read. The observables
+ * are emptied the way a server read applies changes (isLoadingRemote), so the
+ * sync engine treats it as remote state and never uploads the emptying as a
+ * delete of every row.
+ */
+export function resetInMemoryData(): void {
+    const globalState = (internal as { globalState?: { isLoadingRemote?: boolean } }).globalState;
+    try {
+        endBatch(true);
+        if (globalState) globalState.isLoadingRemote = true;
+        beginBatch();
+        try {
+            for (const obs$ of allSynced) (obs$ as unknown as { set: (v: unknown) => void }).set({});
+        } finally {
+            if (globalState) globalState.isLoadingRemote = false;
+            endBatch(true);
+        }
+    } catch {
+        // Best effort: the Zustand reset below still hides the data.
+    }
+    useNoteStore.setState({ notes: [], archivedNotes: [], sharedNotes: [], listItems: {}, error: null });
+    useTaskStore.setState({ tasks: [], subtasks: {}, error: null });
+    useProjectStore.setState({ projects: [], sharedProjectIDs: new Set<string>(), error: null });
+    useOfflineStore.getState().clearRejectedWrites();
+}
+
 export type ClearLocalDataResult = {
     /** False when at least one collection's local copy could not be cleared. */
     cleared: boolean;
@@ -63,6 +93,7 @@ export async function clearLocalData(): Promise<ClearLocalDataResult> {
 
     // Stop syncing first so nothing re-populates while we clear.
     setSyncEnabled(false);
+    resetInMemoryData();
 
     const results = await Promise.all(
         allSynced.map(async (obs$) => {
