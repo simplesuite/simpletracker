@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { FlatList, Pressable, RefreshControl, Text as NativeText, View } from 'react-native';
 import { useBottomTabBarHeight } from '@react-navigation/bottom-tabs';
 import { useNavigation } from '@react-navigation/native';
@@ -43,9 +43,19 @@ export function ProjectsListScreen() {
         }
     };
 
+    const creatingRef = useRef(false);
     const onAdd = async () => {
-        const project = await createBlankProject();
-        openDetail(navigation, 'ProjectDetail', project.recordID);
+        // createBlankProject waits for the upload, so a second tap would add a second project.
+        if (creatingRef.current) return;
+        creatingRef.current = true;
+        try {
+            const project = await createBlankProject();
+            openDetail(navigation, 'ProjectDetail', project.recordID);
+        } catch (error) {
+            console.warn('Failed to create project:', error);
+        } finally {
+            creatingRef.current = false;
+        }
     };
 
     const allNotes = [...notes, ...sharedNotes, ...archivedNotes];

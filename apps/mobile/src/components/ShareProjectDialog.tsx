@@ -6,6 +6,7 @@ import {
     getRecentlySharedWithUsers,
     lookupUserByID,
     searchUsers,
+    useOfflineStore,
     useProjectStore,
 } from '@simpletracker/core';
 import type { ProjectShared } from '@simpletracker/core';
@@ -37,25 +38,36 @@ export function ShareProjectDialog({ visible, projectId, onClose }: ShareProject
     const [loading, setLoading] = useState(false);
     const [searchLoading, setSearchLoading] = useState(false);
     const [sharesLoading, setSharesLoading] = useState(false);
+    const isOnline = useOfflineStore((state) => state.isOnline);
+    const [sharesFailed, setSharesFailed] = useState(false);
     const searchRequestRef = useRef(0);
 
     const loadShares = async () => {
         if (!projectId) return;
         setSharesLoading(true);
+        setSharesFailed(false);
         try {
+            useProjectStore.setState({ error: null });
             const records = await getSharesForProject(projectId);
+            // getSharesForProject returns [] on failure and records the reason in
+            // the store; an empty list must not read as "not shared with anyone".
+            if (records.length === 0 && useProjectStore.getState().error) {
+                setSharesFailed(true);
+                setShares([]);
+                return;
+            }
             const enriched = await Promise.all(records.map(async (share) => {
                 const user = await lookupUserByID(share.sharedToID);
                 return {
                     ...share,
                     recordID: share.recordID,
-                    fullName: user?.fullName || share.sharedToID,
+                    fullName: user?.fullName || user?.email || 'Unknown user',
                     email: user?.email || '',
                 };
             }));
             setShares(enriched);
         } catch {
-            setError('Unable to load project shares right now.');
+            setSharesFailed(true);
         } finally {
             setSharesLoading(false);
         }
@@ -70,7 +82,7 @@ export function ShareProjectDialog({ visible, projectId, onClose }: ShareProject
         setResults([]);
         loadShares();
         getRecentlySharedWithUsers(userId).then(setRecentUsers).catch(() => setRecentUsers([]));
-    }, [visible, projectId, userId]);
+    }, [visible, projectId, userId, isOnline]);
 
     const handleQueryChange = async (value: string) => {
         const requestID = ++searchRequestRef.current;
@@ -99,6 +111,10 @@ export function ShareProjectDialog({ visible, projectId, onClose }: ShareProject
             setError('Select a user to share with.');
             return;
         }
+        if (!isOnline) {
+            setError('You are offline. Sharing needs an internet connection.');
+            return;
+        }
         setLoading(true);
         setError('');
         try {
@@ -120,6 +136,10 @@ export function ShareProjectDialog({ visible, projectId, onClose }: ShareProject
 
     const handleUnshare = async (sharedToID: string) => {
         setError('');
+        if (!isOnline) {
+            setError('You are offline. Removing a share needs an internet connection.');
+            return;
+        }
         try {
             const success = await unshareProject(projectId, sharedToID);
             if (success) setShares((current) => current.filter((share) => share.sharedToID !== sharedToID));
@@ -140,7 +160,7 @@ export function ShareProjectDialog({ visible, projectId, onClose }: ShareProject
             actions={(
                 <>
                     <Button variant="text" compact onPress={onClose}>Done</Button>
-                    <Button compact onPress={handleShare} loading={loading} disabled={!selectedUser}>Share</Button>
+                    <Button compact onPress={handleShare} loading={loading} disabled={!selectedUser || !isOnline}>Share</Button>
                 </>
             )}
         >
@@ -154,6 +174,7 @@ export function ShareProjectDialog({ visible, projectId, onClose }: ShareProject
                     leading={<MaterialCommunityIcons name="magnify" size={19} color={theme.onSurfaceVariant} />}
                     error={!!error}
                 />
+                {!isOnline ? <Text variant="bodySmall" className="mt-2" style={{ color: theme.error }}>You are offline. Searching, sharing and removing shares need an internet connection.</Text> : null}
                 {searchLoading ? <Text variant="bodySmall" className="py-3">Searching…</Text> : null}
                 {selectedUser ? (
                     <View className="mt-3 rounded-2xl bg-secondary-container dark:bg-secondary-container-dark">
@@ -185,13 +206,13 @@ export function ShareProjectDialog({ visible, projectId, onClose }: ShareProject
                 ) : null}
                 <View className="mt-4 border-t border-outline-variant pt-3 dark:border-outline-variant-dark">
                     <Text variant="label">Currently shared with</Text>
-                    {sharesLoading ? <Text variant="bodySmall" className="py-3">Loading shares…</Text> : shares.length === 0 ? <Text variant="bodySmall" className="py-3">Not shared with anyone.</Text> : shares.map((share) => (
+                    {sharesLoading ? <Text variant="bodySmall" className="py-3">Loading shares…</Text> : sharesFailed ? <Text variant="bodySmall" className="py-3">Can't load who this project is shared with. Check your connection and reopen this dialog.</Text> : shares.length === 0 ? <Text variant="bodySmall" className="py-3">Not shared with anyone.</Text> : shares.map((share) => (
                         <View key={share.recordID} className="flex-row items-center border-b border-outline-variant py-2 dark:border-outline-variant-dark">
                             <View className="min-w-0 flex-1">
                                 <Text numberOfLines={1} className="font-semibold">{share.fullName}</Text>
                                 {share.email ? <Text variant="bodySmall" numberOfLines={1}>{share.email}</Text> : null}
                             </View>
-                            <Button variant="danger" compact icon={<MaterialCommunityIcons name="account-remove-outline" size={17} color={theme.error} />} accessibilityLabel={`Remove ${share.fullName}`} onPress={() => handleUnshare(share.sharedToID)}>Remove</Button>
+                            <Button variant="danger" compact icon={<MaterialCommunityIcons name="account-remove-outline" size={17} color={theme.error} />} accessibilityLabel={`Remove ${share.fullName}`} disabled={!isOnline} onPress={() => handleUnshare(share.sharedToID)}>Remove</Button>
                         </View>
                     ))}
                 </View>

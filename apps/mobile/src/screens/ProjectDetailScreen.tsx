@@ -1,10 +1,10 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { Pressable, ScrollView, View } from 'react-native';
+import { Alert, Pressable, ScrollView, View } from 'react-native';
 import type { RouteProp } from '@react-navigation/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useNavigation, useRoute } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
-import { useNoteStore, useProjectStore, useTaskStore, recurringSpawnConfirmation } from '@simpletracker/core';
+import { isProjectSharedLocally, recurringSpawnConfirmation, useNoteStore, useOfflineStore, useProjectStore, useTaskStore } from '@simpletracker/core';
 import type { Note, Task } from '@simpletracker/core';
 import { Button, Card, Checkbox, Dialog, Divider, Snackbar, Text, TextField, getUiTheme } from '@simpletracker/ui';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
@@ -89,50 +89,103 @@ export function ProjectDetailScreen() {
     const [actionError, setActionError] = useState<string | null>(null);
     const [actionNotice, setActionNotice] = useState<string | null>(null);
     const handlingBackRef = useRef(false);
+    const creatingRef = useRef(false);
     const nameRef = useRef(name);
     const descriptionRef = useRef(description);
     nameRef.current = name;
     descriptionRef.current = description;
-    const { subscriptionState, loading: entitlementLoading } = useEntitlement();
+    // The values as last loaded from or saved to the store. Dirtiness is measured
+    // against this, so merely opening or leaving the screen never writes.
+    const savedRef = useRef({ name: project?.name ?? '', description: project?.description ?? '' });
+    const { subscriptionState, unknown: planUnknown, loading: entitlementLoading, refresh: refreshEntitlement } = useEntitlement();
+    const isCreator = project?.creatorID === userId;
 
-    const isBlankProject = () => {
-        const hasContent = notes.some((note) => note.projectID === id)
-            || sharedNotes.some((note) => note.projectID === id)
-            || archivedNotes.some((note) => note.projectID === id)
-            || tasks.some((task) => task.projectID === id);
-        return (nameRef.current.trim().length === 0 || nameRef.current.trim() === 'Untitled project')
-            && descriptionRef.current.trim().length === 0
-            && !hasContent;
+    /** Fields the user changed. A cleared name is not a change: the last valid name comes back. */
+    const pendingChanges = (): Partial<{ name: string; description: string }> => {
+        const changes: Partial<{ name: string; description: string }> = {};
+        const nextName = nameRef.current.trim();
+        if (nextName && nextName !== savedRef.current.name) changes.name = nextName;
+        const nextDescription = descriptionRef.current.trim();
+        if (nextDescription !== savedRef.current.description) changes.description = nextDescription;
+        return changes;
+    };
+
+    /** Blank in every respect, re-read from the stores now: nothing here is worth keeping. */
+    const projectIsBlank = (): boolean => {
+        const current = useProjectStore.getState();
+        const stored = current.projects.find((p) => p.recordID === id);
+        const uid = useAuthStore.getState().userId;
+        if (!stored || stored.creatorID !== uid) return false;
+        if (isProjectSharedLocally(stored.creatorID, stored.recordID, uid, current.sharedProjectIDs)) return false;
+        const isDefaultName = (value: string) => value.trim() === '' || value.trim() === 'Untitled project';
+        if (!isDefaultName(stored.name) || !isDefaultName(nameRef.current)) return false;
+        if (stored.description.trim() !== '' || descriptionRef.current.trim() !== '') return false;
+        const noteState = useNoteStore.getState();
+        const hasContent = [...noteState.notes, ...noteState.sharedNotes, ...noteState.archivedNotes].some((note) => note.projectID === id)
+            || useTaskStore.getState().tasks.some((task) => task.projectID === id);
+        return !hasContent;
     };
 
     useEffect(() => {
         const unsubscribe = navigation.addListener('beforeRemove', (event) => {
-            if (!project || handlingBackRef.current) return;
+            if (handlingBackRef.current) return;
+            const blank = projectIsBlank();
+            // Only the creator can change a project (the server rejects anyone else).
+            const changes = isCreator && !blank ? pendingChanges() : {};
+            if (!blank && Object.keys(changes).length === 0) {
+                // Nothing to write. A cleared name is put back instead of left blank.
+                if (nameRef.current.trim() === '') setName(savedRef.current.name);
+                return;
+            }
 
             event.preventDefault();
             handlingBackRef.current = true;
-            void (async () => {
-                const success = isBlankProject()
-                    ? await deleteProject(id)
-                    : await updateProject(id, { name: nameRef.current, description: descriptionRef.current });
-                if (success) navigation.dispatch(event.data.action);
-                else {
-                    handlingBackRef.current = false;
-                    setActionError(useProjectStore.getState().error ?? 'Unable to save project.');
+            const leave = () => navigation.dispatch(event.data.action);
+            const attempt = async () => {
+                const success = blank ? await deleteProject(id) : await updateProject(id, changes);
+                if (success || blank) {
+                    // A blank project that cannot be deleted is harmless; don't hold the user here.
+                    leave();
+                    return;
                 }
-            })();
+                const reason = useProjectStore.getState().error ?? 'Unable to save project.';
+                const offlineShared = !useOfflineStore.getState().isOnline && /internet connection/i.test(reason);
+                Alert.alert(
+                    'Project not saved',
+                    offlineShared ? `${reason} Shared projects can only be edited while online.` : reason,
+                    [
+                        { text: 'Keep editing', style: 'cancel', onPress: () => { handlingBackRef.current = false; } },
+                        { text: 'Discard changes', style: 'destructive', onPress: leave },
+                        { text: 'Retry', onPress: () => { void attempt(); } },
+                    ],
+                    { cancelable: false },
+                );
+            };
+            void attempt();
         });
         return unsubscribe;
-    }, [navigation, project?.recordID, id, notes, sharedNotes, archivedNotes, tasks, deleteProject, updateProject]);
+    }, [navigation, id, isCreator, deleteProject, updateProject]);
 
+    // Take remote changes into fields the user has not touched; keep unsaved edits.
     useEffect(() => {
-        if (project) {
-            setName(project.name);
-            setDescription(project.description);
-        }
+        if (!project) return;
+        const previous = savedRef.current;
+        if (nameRef.current === previous.name) setName(project.name);
+        if (descriptionRef.current === previous.description) setDescription(project.description);
+        savedRef.current = { name: project.name, description: project.description };
     }, [project?.recordID, project?.name, project?.description]);
 
-    const isCreator = project?.creatorID === userId;
+    const saveField = async (field: 'name' | 'description') => {
+        if (!isCreator) return;
+        if (field === 'name' && nameRef.current.trim() === '') {
+            setName(savedRef.current.name);
+            return;
+        }
+        const change = pendingChanges()[field];
+        if (change === undefined) return;
+        const ok = await updateProject(id, { [field]: change });
+        if (!ok) setActionError(useProjectStore.getState().error ?? 'Unable to save project.');
+    };
 
     useLayoutEffect(() => {
         navigation.setOptions({
@@ -182,7 +235,20 @@ export function ProjectDetailScreen() {
     const openNote = (noteId: string) => openDetail(navigation, 'NoteDetail', noteId);
     const openTask = (taskId: string) => openDetail(navigation, 'TaskDetail', taskId);
 
-    const addNote = async () => {
+    // Creating waits for the upload, so a second tap would add a second item.
+    const guardedCreate = async (create: () => Promise<void>) => {
+        if (creatingRef.current) return;
+        creatingRef.current = true;
+        try {
+            await create();
+        } catch (error) {
+            setActionError(error instanceof Error ? error.message : 'Unable to create the item.');
+        } finally {
+            creatingRef.current = false;
+        }
+    };
+
+    const addNote = () => guardedCreate(async () => {
         const note = await createNote(id);
         if (!note) {
             setActionError(useNoteStore.getState().error ?? 'Unable to create note.');
@@ -191,14 +257,14 @@ export function ProjectDetailScreen() {
         const visible = await waitForStoreRecord(() => useNoteStore.getState().notes.some((item) => item.recordID === note.recordID) || useNoteStore.getState().sharedNotes.some((item) => item.recordID === note.recordID));
         if (visible) openNote(note.recordID);
         else setActionError('The new note is still syncing. Please try again in a moment.');
-    };
+    });
 
-    const addTask = async () => {
+    const addTask = () => guardedCreate(async () => {
         const task = await createBlankTask(id);
         const visible = await waitForStoreRecord(() => useTaskStore.getState().tasks.some((item) => item.recordID === task.recordID));
         if (visible) openTask(task.recordID);
         else setActionError(useTaskStore.getState().error ?? 'Unable to create task. Check your connection and try again.');
-    };
+    });
 
     const toggleTask = async (task: Task, completed: boolean) => {
         if (completed) {
@@ -219,6 +285,12 @@ export function ProjectDetailScreen() {
             setActionError('Checking your plan…');
             return;
         }
+        if (planUnknown) {
+            // Don't send a Pro user to checkout just because the plan could not be read.
+            setActionError('Your plan could not be checked. Check your connection and try again.');
+            void refreshEntitlement();
+            return;
+        }
         if (subscriptionState === 'free') {
             try {
                 await redirectToCheckout();
@@ -232,7 +304,32 @@ export function ProjectDetailScreen() {
 
     const handleDeleteProject = async () => {
         setDeleteDialogOpen(false);
+        if (handlingBackRef.current) return;
+        // The server refuses to delete a project that still has notes or tasks, so
+        // they are detached first (they keep existing, without a project).
+        const noteState = useNoteStore.getState();
+        const projectNotes = [...noteState.notes, ...noteState.sharedNotes, ...noteState.archivedNotes]
+            .filter((note, index, all) => note.projectID === id && all.findIndex((other) => other.recordID === note.recordID) === index);
+        const projectTaskList = useTaskStore.getState().tasks.filter((task) => task.projectID === id);
+        if ((projectNotes.length > 0 || projectTaskList.length > 0) && !useOfflineStore.getState().isOnline) {
+            setActionError('Connect to the internet to delete a project that has notes or tasks.');
+            return;
+        }
         handlingBackRef.current = true;
+        for (const note of projectNotes) {
+            if (!(await useNoteStore.getState().updateNote(note.recordID, { projectID: null }))) {
+                handlingBackRef.current = false;
+                setActionError(`Unable to remove “${note.title || 'Untitled'}” from the project, so the project was not deleted.`);
+                return;
+            }
+        }
+        for (const task of projectTaskList) {
+            if (!(await useTaskStore.getState().updateTask(task.recordID, { projectID: null }))) {
+                handlingBackRef.current = false;
+                setActionError(`Unable to remove “${task.title || 'Untitled'}” from the project, so the project was not deleted.`);
+                return;
+            }
+        }
         const success = await deleteProject(id);
         if (success) navigation.goBack();
         else {
@@ -330,8 +427,8 @@ export function ProjectDetailScreen() {
                     trailing={searchQuery ? <Pressable accessibilityLabel="Clear project search" onPress={() => setSearchQuery('')}><MaterialCommunityIcons name="close" size={18} color={theme.onSurfaceVariant} /></Pressable> : null}
                 />
                 <View className="gap-1">
-                    <TextField placeholder="Untitled" value={name} onChangeText={setName} onBlur={() => updateProject(id, { name })} borderless inputClassName="text-3xl font-bold" />
-                    <TextField placeholder="Add a short description" value={description} onChangeText={setDescription} onBlur={() => updateProject(id, { description })} multiline borderless inputClassName="min-h-0" />
+                    <TextField placeholder="Untitled" value={name} onChangeText={setName} onBlur={() => { void saveField('name'); }} editable={isCreator} borderless inputClassName="text-3xl font-bold" />
+                    <TextField placeholder="Add a short description" value={description} onChangeText={setDescription} onBlur={() => { void saveField('description'); }} editable={isCreator} multiline borderless inputClassName="min-h-0" />
                 </View>
 
                 <Divider className="my-2" />
@@ -403,7 +500,7 @@ export function ProjectDetailScreen() {
                     </>
                 )}
             >
-                <Text>Delete “{project.name}”? The project will be removed, but its notes and tasks will remain without a project.</Text>
+                <Text>Delete “{project.name}”? The project will be removed. Its notes and tasks are kept, without a project. Deleting a project that has notes or tasks needs an internet connection.</Text>
             </Dialog>
             <Dialog
                 visible={deleteCompletedDialogOpen}
